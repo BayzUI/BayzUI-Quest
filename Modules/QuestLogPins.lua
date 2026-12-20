@@ -180,12 +180,45 @@ local pins = {}
 local questIndex
 local npcBySpot
 local entryByKey
+local indexState = { byKind = nil, usingEntity = false, data = nil, count = 0, spotCount = 0 }
 
 local function isSecret(v) return issecretvalue and issecretvalue(v) end
 
 local function spotKey(sp)
     if type(sp) ~= "table" or type(sp[2]) ~= "number" or type(sp[3]) ~= "number" then return nil end
     return tostring(sp[1]) .. ":" .. math.floor(sp[2] + 0.5) .. ":" .. math.floor(sp[3] + 0.5)
+end
+
+local function spotNumKey(m, x, y)
+    if type(m) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return nil end
+    local rx = math.floor(x + 0.5) + 32768
+    local ry = math.floor(y + 0.5) + 32768
+    if m >= 0 and m < 65536 and rx >= 0 and rx < 65536 and ry >= 0 and ry < 65536 then
+        return (m * 65536 + rx) * 65536 + ry
+    end
+    return tostring(m) .. ":" .. (rx - 32768) .. ":" .. (ry - 32768)
+end
+
+local function spotLookupKey(sp)
+    if type(sp) ~= "table" then return nil end
+    return spotNumKey(sp[1], sp[2], sp[3])
+end
+
+local function hasSpawnsField(e)
+    if type(e) ~= "table" then return false end
+    local v4 = rawget(e, 4)
+    if type(v4) == "number" then return v4 > 0 end
+    if type(v4) == "string" then return v4 ~= "" end
+    return rawget(e, "packedSpawns") ~= nil or type(rawget(e, "spawns")) == "table"
+end
+
+local function entryPackedSpawns(e)
+    local ps = rawget(e, "packedSpawns")
+    if type(ps) == "string" then return ps end
+    local v4 = rawget(e, 4)
+    if type(v4) == "string" then return v4 end
+    if type(v4) == "number" and v4 > 0 then return e.packedSpawns end
+    return nil
 end
 
 function ns.QuestLevelPrefix(questID)
@@ -224,30 +257,147 @@ function ns.QuestLevelPrefix(questID)
     return "[" .. level .. suffix .. "] "
 end
 
-local lateByKey, indexedData, indexedCount = {}, nil, 0
-
 local function catchUpIndexes()
-    local data = indexedData
-    if type(data) ~= "table" or not entryByKey then return end
+    local data = indexState.data
+    if type(data) ~= "table" or not indexState.byKind then return end
     local n = #data
-    if n <= indexedCount then return end
-    for i = indexedCount + 1, n do
-        local e = data[i]
-        if type(e) == "table" and (e.kind == "npc" or e.kind == "object") and e.id and type(e.spawns) == "table" then
-            local key = e.kind .. ":" .. e.id
-            if not entryByKey[key] and not lateByKey[key] then lateByKey[key] = e end
+    if n <= indexState.count then return end
+    if indexState.usingEntity then
+        if ns.MapEntityIndex then ns.MapEntityIndex() end
+    else
+        local byKind = indexState.byKind
+        for i = indexState.count + 1, n do
+            local e = data[i]
+            if type(e) == "table" and e.id then
+                local k = e.kind
+                if k == "quest" then
+                    questIndex[e.id] = e
+                elseif k == "npc" or k == "object" then
+                    local bucket = byKind[k]
+                    if bucket and not bucket[e.id] and hasSpawnsField(e) then bucket[e.id] = e end
+                end
+            end
         end
     end
-    indexedCount = n
+    indexState.count = n
+    if npcBySpot and n > indexState.spotCount then npcBySpot = nil end
 end
 
 local function entryOf(kind, id)
-    if not (entryByKey and id) then return nil end
-    local key = kind .. ":" .. id
-    local e = entryByKey[key] or lateByKey[key]
-    if e then return e end
+    local byKind = indexState.byKind
+    if not (byKind and id) then return nil end
+    local numId = type(id) == "number" and id or tonumber(id)
+    if not numId then return nil end
+    local bucket = byKind[kind]
+    if not bucket then return nil end
+    local e = bucket[numId]
+    if e then return hasSpawnsField(e) and e or nil end
     catchUpIndexes()
-    return lateByKey[key]
+    e = bucket[numId]
+    return hasSpawnsField(e) and e or nil
+end
+
+local entryByKeyMT = {
+    __index = function(_, key)
+        if type(key) ~= "string" then return nil end
+        local kind, id = key:match("^(%a+):(%d+)$")
+        return kind and entryOf(kind, tonumber(id)) or nil
+    end,
+}
+
+local function ensureNpcBySpot()
+    if npcBySpot then
+        if type(indexState.data) == "table" and #indexState.data > indexState.spotCount then
+            npcBySpot = nil
+        else
+            return npcBySpot
+        end
+    end
+    if not questIndex then return nil end
+    local data = indexState.data or ns.MapData()
+    local questSpots, questRawToKey = {}, {}
+    local hasUnpackedQuest = false
+    for _, e in pairs(questIndex) do
+        local ps = entryPackedSpawns(e)
+        if type(ps) == "string" then
+            for m, x, y in ps:gmatch("{([^,]+),([^,]+),([^,]+),[^}]+}") do
+                local k = spotNumKey(tonumber(m), tonumber(x), tonumber(y))
+                if k then
+                    questSpots[k] = true
+                    questRawToKey[m .. "," .. x .. "," .. y] = k
+                end
+            end
+        else
+            local spList = rawget(e, "spawns")
+            if type(spList) == "table" then
+                for i = 1, #spList do
+                    local k = spotLookupKey(spList[i])
+                    if k then
+                        questSpots[k] = true
+                        hasUnpackedQuest = true
+                    end
+                end
+            end
+        end
+    end
+    local bySpot = {}
+    if next(questSpots) ~= nil then
+        local find, sub = string.find, string.sub
+        local function scanNpc(e)
+            local ps = entryPackedSpawns(e)
+            if type(ps) == "string" then
+                if not hasUnpackedQuest then
+                    local pos, len = 1, #ps
+                    while pos <= len do
+                        local open = find(ps, "{", pos, true)
+                        if not open then break end
+                        local c1 = find(ps, ",", open + 1, true)
+                        local c2 = c1 and find(ps, ",", c1 + 1, true)
+                        local c3 = c2 and find(ps, ",", c2 + 1, true)
+                        local close = c3 and find(ps, "}", c3 + 1, true)
+                        if not close then break end
+                        local k = questRawToKey[sub(ps, open + 1, c3 - 1)]
+                        if k and not bySpot[k] then bySpot[k] = e end
+                        pos = close + 1
+                    end
+                else
+                    for m, x, y in ps:gmatch("{([^,]+),([^,]+),([^,]+),[^}]+}") do
+                        local k = spotNumKey(tonumber(m), tonumber(x), tonumber(y))
+                        if k and questSpots[k] and not bySpot[k] then bySpot[k] = e end
+                    end
+                end
+            else
+                local spList = rawget(e, "spawns")
+                if type(spList) == "table" then
+                    for j = 1, #spList do
+                        local k = spotLookupKey(spList[j])
+                        if k and questSpots[k] and not bySpot[k] then bySpot[k] = e end
+                    end
+                end
+            end
+        end
+        local npcBucket = indexState.byKind and indexState.byKind.npc
+        if npcBucket then
+            for _, e in pairs(npcBucket) do scanNpc(e) end
+        else
+            for i = 1, #data do
+                local e = data[i]
+                if type(e) == "table" and (rawget(e, 2) or rawget(e, "kind")) == "npc" then
+                    scanNpc(e)
+                end
+            end
+        end
+    end
+    npcBySpot = bySpot
+    indexState.spotCount = #data
+    return bySpot
+end
+
+local function npcAtSpot(sp)
+    local bySpot = ensureNpcBySpot()
+    if not bySpot then return nil end
+    local k = spotLookupKey(sp)
+    return k and bySpot[k] or nil
 end
 
 function QuestLogPins.buildIndexes()
@@ -258,22 +408,34 @@ function QuestLogPins.buildIndexes()
     if not ns.HasMapFinder() then return end
     if InCombatLockdown and InCombatLockdown() then return end
     local data = ns.MapData()
-    local quests, bySpot, byKey = {}, {}, {}
-    for _, e in ipairs(data) do
-        if (e.kind == "npc" or e.kind == "object") and e.id and e.spawns then
-            byKey[e.kind .. ":" .. e.id] = byKey[e.kind .. ":" .. e.id] or e
-        end
-        if e.kind == "quest" and e.id then
-            quests[e.id] = e
-        elseif e.kind == "npc" and e.spawns then
-            for _, sp in ipairs(e.spawns) do
-                local key = spotKey(sp)
-                if key and not bySpot[key] then bySpot[key] = e end
+    local entityIdx = ns.MapEntityIndex and ns.MapEntityIndex()
+    if type(entityIdx) == "table" and type(entityIdx.quest) == "table"
+        and type(entityIdx.npc) == "table" and type(entityIdx.object) == "table" then
+        questIndex = entityIdx.quest
+        indexState.byKind = entityIdx
+        indexState.usingEntity = true
+    else
+        local quests, npcs, objects = {}, {}, {}
+        for i = 1, #data do
+            local e = data[i]
+            if type(e) == "table" and e.id then
+                local k = e.kind
+                if k == "quest" then
+                    quests[e.id] = e
+                elseif k == "npc" then
+                    if not npcs[e.id] and hasSpawnsField(e) then npcs[e.id] = e end
+                elseif k == "object" then
+                    if not objects[e.id] and hasSpawnsField(e) then objects[e.id] = e end
+                end
             end
         end
+        questIndex = quests
+        indexState.byKind = { npc = npcs, object = objects, quest = quests }
+        indexState.usingEntity = false
     end
-    questIndex, npcBySpot, entryByKey = quests, bySpot, byKey
-    lateByKey, indexedData, indexedCount = {}, data, #data
+    npcBySpot = nil
+    entryByKey = setmetatable({}, entryByKeyMT)
+    indexState.data, indexState.count, indexState.spotCount = data, #data, 0
 end
 
 do
@@ -307,8 +469,7 @@ function QuestLogPins.turnInSpawns(entry)
     if n >= 2 and n % 2 == 0 then
         local npcCount = 0
         for _, sp in ipairs(spawns) do
-            local key = spotKey(sp)
-            if key and npcBySpot[key] then npcCount = npcCount + 1 end
+            if npcAtSpot(sp) then npcCount = npcCount + 1 end
         end
         local allNpc = npcCount == n
         local noNpc = npcCount == 0
@@ -319,7 +480,7 @@ function QuestLogPins.turnInSpawns(entry)
     end
 
     local unique = {}
-    for _, sp in ipairs(result) do unique[spotKey(sp) or tostring(sp)] = true end
+    for _, sp in ipairs(result) do unique[spotLookupKey(sp) or tostring(sp)] = true end
     local uniqueCount = 0
     for _ in pairs(unique) do uniqueCount = uniqueCount + 1 end
     cached = { spawns = result, sure = (result ~= spawns) or uniqueCount <= 1 }
@@ -628,7 +789,7 @@ function QuestLogPins.turnInNameAt(sp, spotNames)
     QuestLogPins.buildIndexes()
     local key = spotKey(sp)
     if not key then return nil end
-    local npc = npcBySpot and npcBySpot[key]
+    local npc = npcAtSpot(sp)
     local name = npc and ns.GetLocalizedEntityName and ns.GetLocalizedEntityName(npc)
     if type(name) == "string" and name ~= "" then return name end
     name = spotNames and spotNames[key]
@@ -854,7 +1015,7 @@ function QuestLogPins.refresh()
                             end
                         end
                         if not group then
-                            local npc = npcBySpot[key]
+                            local npc = npcAtSpot(sp)
                             group = { px = px, py = py, cw = cw, ch = ch, spawn = sp, quests = {}, ids = {},
                                 npcName = (npc and ns.GetLocalizedEntityName and ns.GetLocalizedEntityName(npc))
                                     or (spotNames and spotNames[key]) or nil }
@@ -1035,8 +1196,10 @@ local function buildNpcQuests()
     giverRecordSpots, offerUsed = {}, 0
     npcBuiltWithoutIndex = not questIndex
     if not questIndex then return end
+    local bySpot = ensureNpcBySpot()
+    local spotKeys = {}
     for questID, entry in pairs(questIndex) do
-        local spawns = entry.spawns
+        local spawns = rawget(entry, "spawns")
         if type(spawns) == "table" and #spawns > 0 then
             local info = QuestLogPins.turnInSpawns(entry)
             local givers, takers = spawns, spawns
@@ -1049,12 +1212,50 @@ local function buildNpcQuests()
                 takers = info.spawns
             end
             for _, sp in ipairs(givers) do
-                local npc = npcBySpot[spotKey(sp) or ""]
+                local npc = npcAtSpot(sp)
                 if npc and npc.id then setAdd(npcGives, npc.id, questID) end
             end
             for _, sp in ipairs(takers) do
-                local npc = npcBySpot[spotKey(sp) or ""]
+                local npc = npcAtSpot(sp)
                 if npc and npc.id then setAdd(npcTakes, npc.id, questID) end
+            end
+        elseif bySpot then
+            local ps = entryPackedSpawns(entry)
+            if type(ps) == "string" and ps ~= "" then
+                local n = 0
+                for m, x, y in ps:gmatch("{([^,]+),([^,]+),([^,]+),[^}]*}") do
+                    local k = spotNumKey(tonumber(m), tonumber(x), tonumber(y))
+                    if k then
+                        n = n + 1
+                        spotKeys[n] = k
+                    end
+                end
+                if n > 0 then
+                    local flags = rawget(entry, 5) or rawget(entry, "flags") or 0
+                    local noGiver = (rawget(entry, 2) or rawget(entry, "kind")) == "quest"
+                        and type(flags) == "number" and flags % 2 == 1
+                    local giverEnd, takerStart = n, 1
+                    if noGiver then
+                        giverEnd = 0
+                    elseif n >= 2 and n % 2 == 0 then
+                        local npcCount = 0
+                        for i = 1, n do
+                            if bySpot[spotKeys[i]] then npcCount = npcCount + 1 end
+                        end
+                        if npcCount == n or npcCount == 0 then
+                            giverEnd = n / 2
+                            takerStart = giverEnd + 1
+                        end
+                    end
+                    for i = 1, giverEnd do
+                        local npc = bySpot[spotKeys[i]]
+                        if npc and npc.id then setAdd(npcGives, npc.id, questID) end
+                    end
+                    for i = takerStart, n do
+                        local npc = bySpot[spotKeys[i]]
+                        if npc and npc.id then setAdd(npcTakes, npc.id, questID) end
+                    end
+                end
             end
         end
     end
@@ -1100,7 +1301,7 @@ local function buildNpcQuests()
             local known = npcGives[npcId] and npcGives[npcId][questID]
             setAdd(npcGives, npcId, questID)
             if not known and offerFromOthers(row) then offerUsed = offerUsed + 1 end
-            if type(row) == "table" and type(row.spot) == "table" and not entryByKey["npc:" .. npcId] then
+            if type(row) == "table" and type(row.spot) == "table" and not entryOf("npc", npcId) then
                 offerNpcSpots[npcId] = row.spot
             end
         end
@@ -1243,6 +1444,13 @@ local SPECIAL_SORTS = {
     [-25] = true, [2597] = true, [3277] = true, [3358] = true,
 }
 
+local SPECIAL_QUEST_IDS = {
+    [8193] = true, [8194] = true,
+    [8221] = true, [8224] = true, [8225] = true,
+    [8228] = true, [8229] = true,
+    [97065] = true, [97066] = true, [97067] = true,
+}
+
 local PROFESSION_SORTS = {
     [-181] = 171, [-121] = 164, [-304] = 185, [-201] = 202, [-324] = 129, [-101] = 356,
     [-24] = 182, [-182] = 165, [-264] = 197,
@@ -1251,7 +1459,7 @@ local SPECIAL_NAMES = {
     "donation of", "additional runecloth", "commendation signet", "^the horde needs", "^the alliance needs",
     "great%-?father winter", "winter veil", "hallow's end", "lunar", " the elder$", "darkmoon",
     "midsummer", "fire festival", "brewfest", "noblegarden", "love is in the air", "children's week",
-    "wrapped present", "treats for",
+    "wrapped present", "treats for", "^rare fish %-", "fishing flier",
 
     "saving the best for last", "^argent dawn ", "light's hope chapel", "blessed wizard oil",
     "major healing potion", "major mana potion", "the keeper's call", "investigate the scourge",
@@ -1262,7 +1470,8 @@ local specialCache = {}
 local function specialQuest(questID, q)
     local cached = specialCache[questID]
     if cached ~= nil then return cached end
-    local special = (q and ((q.sort and SPECIAL_SORTS[q.sort]) or (q.cat and SPECIAL_SORTS[q.cat]))) and true or false
+    local special = (SPECIAL_QUEST_IDS[questID]
+        or (q and ((q.sort and SPECIAL_SORTS[q.sort]) or (q.cat and SPECIAL_SORTS[q.cat])))) and true or false
     if not special then
         local entry = questIndex and questIndex[questID]
         local name = entry and entry.names and entry.names.enUS
@@ -1703,7 +1912,7 @@ function QuestLogPins.noteOffered(npcId, offeredIDs, offeredTitles, partial, tal
     local me = playerInfo()
     local changed = false
 
-    local known = entryByKey and entryByKey["npc:" .. npcId]
+    local known = entryOf("npc", npcId)
     local spot = not known and playerSpot() or nil
     local function offeredState(questID)
         return (talkIDs and talkIDs[questID]) and 2 or 1
@@ -2416,3 +2625,138 @@ end)
 
 ns.RefreshQuestLogPins = QuestLogPins.refresh
 ns.RescaleQuestLogPins = QuestLogPins.rescale
+
+do
+    local function closestPartnerNoUnpack(kind, id, pCont, pWx, pWy, limitSq, contPref, contPat)
+        local bestSq, bx, by
+        local entry = entryOf(kind, id)
+        if entry then
+            local spList = rawget(entry, "spawns")
+            if type(spList) == "table" then
+                if kind == "object" and #spList > MAX_OBJECT_GIVER_SPOTS then return nil end
+                for i = 1, #spList do
+                    local sp = spList[i]
+                    if type(sp) == "table" and sp[1] == pCont and type(sp[2]) == "number" and type(sp[3]) == "number" then
+                        local dx, dy = sp[2] - pWx, sp[3] - pWy
+                        local dSq = dx * dx + dy * dy
+                        if dSq <= limitSq and (not bestSq or dSq < bestSq) then
+                            bestSq, bx, by = dSq, sp[2], sp[3]
+                        end
+                    end
+                end
+                return bestSq, bx, by
+            end
+            local ps = entryPackedSpawns(entry)
+            if type(ps) == "string" and ps ~= "" and ps:find(contPref, 1, true) then
+                local n = 0
+                for sx, sy in ps:gmatch(contPat) do
+                    n = n + 1
+                    if kind == "object" and n > MAX_OBJECT_GIVER_SPOTS then return nil end
+                    local nx, ny = tonumber(sx), tonumber(sy)
+                    if nx and ny then
+                        local dx, dy = nx - pWx, ny - pWy
+                        local dSq = dx * dx + dy * dy
+                        if dSq <= limitSq and (not bestSq or dSq < bestSq) then
+                            bestSq, bx, by = dSq, nx, ny
+                        end
+                    end
+                end
+            end
+            return bestSq, bx, by
+        end
+        local sp = (kind == "npc" and offerNpcSpots[id]) or giverRecordSpots[kind .. ":" .. id]
+        if validSpot(sp) and sp[1] == pCont then
+            local dx, dy = sp[2] - pWx, sp[3] - pWy
+            local dSq = dx * dx + dy * dy
+            if dSq <= limitSq then return dSq, sp[2], sp[3] end
+        end
+        return nil
+    end
+
+    function QuestLogPins.GetNearbyAvailableQuests(radiusYards, maxResults, pCont, pWx, pWy, pMapID)
+        radiusYards = tonumber(radiusYards) or 300
+        maxResults = tonumber(maxResults) or 12
+        if not (pCont and pWx and pWy) then
+            pCont, pWx, pWy = playerWorld()
+        end
+        if not (pCont and pWx and pWy) then return {} end
+        if not pMapID and C_Map and C_Map.GetBestMapForUnit then
+            local okM, m = pcall(C_Map.GetBestMapForUnit, "player")
+            if okM and type(m) == "number" and not isSecret(m) then pMapID = m end
+        end
+        if not npcGives then
+            if (InCombatLockdown and InCombatLockdown()) or not ns.HasMapFinder() then return {} end
+            buildNpcQuests()
+        end
+        if not (npcGives or objGives) then return {} end
+
+        local limitSq = radiusYards * radiusYards
+        local contPref = "{" .. tostring(pCont) .. ","
+        local contPat = "{" .. tostring(pCont) .. ",([^,]+),([^,]+),[^}]*}"
+        local me, floorLevel
+        local byQuest = {}
+
+        local function scanKind(kind, map)
+            if type(map) ~= "table" then return end
+            for id, questSet in pairs(map) do
+                local dSq, gx, gy = closestPartnerNoUnpack(kind, id, pCont, pWx, pWy, limitSq, contPref, contPat)
+                if dSq then
+                    if not me then
+                        me = playerInfo()
+                        floorLevel = trivialBelow(me.level)
+                    end
+                    local giverName
+                    for questID in pairs(questSet) do
+                        local prev = byQuest[questID]
+                        if not prev or dSq < prev.distSq then
+                            local q = takeable(questID, me)
+                            if q and takeNow(q, me, floorLevel)
+                                and not questConditional(questID, kind == "npc" and id or nil, me)
+                                and not repeatDone(questID) then
+                                giverName = giverName or partnerName(kind, id)
+                                byQuest[questID] = {
+                                    kind = "available",
+                                    questID = questID,
+                                    title = questName(questID),
+                                    level = tonumber(q.lvl) or 0,
+                                    giverKind = kind,
+                                    giverId = id,
+                                    giverName = giverName,
+                                    distSq = dSq,
+                                    dist = math.sqrt(dSq),
+                                    spawn = { pCont, gx, gy, 0 },
+                                    mapID = pMapID,
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        scanKind("npc", npcGives)
+        scanKind("object", objGives)
+
+        local out = {}
+        for _, item in pairs(byQuest) do out[#out + 1] = item end
+        table.sort(out, function(a, b)
+            if a.distSq ~= b.distSq then return a.distSq < b.distSq end
+            return a.questID < b.questID
+        end)
+        if #out > maxResults then
+            for i = #out, maxResults + 1, -1 do out[i] = nil end
+        end
+        local project = ns.MapProjector and ns.MapProjector()
+        for i = 1, #out do
+            local item = out[i]
+            item.distSq = nil
+            if project and item.spawn then
+                local m, mx, my = project(item.spawn, pMapID)
+                if m and mx and my then
+                    item.mapID, item.mx, item.my = m, mx, my
+                end
+            end
+        end
+        return out
+    end
+end

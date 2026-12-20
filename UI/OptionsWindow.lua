@@ -55,7 +55,15 @@ function ns:ShowScaleToast(frameName, scalePct)
         toastFrame:SetSize(250, 32)
         toastFrame:SetPoint("TOP", UIParent, "TOP", 0, -140)
         toastFrame:SetFrameStrata("TOOLTIP")
-        SettingsDialog.commitFlatBackdrop(toastFrame, STYLE.bgMain, STYLE.accent)
+        local look = rawget(_G, "BayzUILook")
+        if look and look.Panel then
+            toastFrame.lookPanel = look.Panel(toastFrame, "window")
+            if look.WindowRim then
+                toastFrame.lookRim = look.WindowRim(toastFrame, STYLE.accent)
+            end
+        else
+            SettingsDialog.commitFlatBackdrop(toastFrame, STYLE.bgMain, STYLE.accent)
+        end
 
         local bar = toastFrame:CreateTexture(nil, "ARTWORK")
         bar:SetHeight(2)
@@ -66,6 +74,7 @@ function ns:ShowScaleToast(frameName, scalePct)
         local displayText = toastFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         displayText:SetPoint("CENTER", 0, 1)
         displayText:SetTextColor(unpack(STYLE.text))
+        if look and look.Text then look.Text(displayText, "outline") end
         toastFrame.txt = displayText
 
         toastFrame:SetScript("OnUpdate", function(self, elapsed)
@@ -195,6 +204,61 @@ local function ensureWindow()
                             toggleRow("trackerShowBg", "OPT_TRACKER_SHOW_BG", true, function()
                                 if ns.UpdateQuestTracker then ns:UpdateQuestTracker() end
                             end, { enabled = function() return ns:InitializeDatabase().enableTracker ~= false end }),
+                            { kind = "number", key = "trackerOpacity",
+                                text = function() return ns:L("OPT_TRACKER_OPACITY") end,
+                                min = 20, max = 100, step = 5, bigStep = 10,
+                                enabled = function()
+                                    local db = ns:InitializeDatabase()
+                                    return db.enableTracker ~= false and db.trackerShowBg ~= false
+                                end,
+                                get = function()
+                                    local op = tonumber(ns:InitializeDatabase().trackerOpacity) or 1
+                                    return math.floor(math.max(0.2, math.min(1, op)) * 100 + 0.5)
+                                end,
+                                format = function(v) return tostring(v) .. "%" end,
+                                set = function(v)
+                                    ns:InitializeDatabase().trackerOpacity = math.max(0.2, math.min(1, (tonumber(v) or 100) / 100))
+                                    if ns.UpdateQuestTracker then ns:UpdateQuestTracker() end
+                                end },
+                            toggleRow("trackerSortByDistance", "OPT_TRACKER_SORT_DISTANCE", false, function()
+                                if ns.UpdateQuestTracker then ns:UpdateQuestTracker() end
+                            end, { enabled = function() return ns:InitializeDatabase().enableTracker ~= false end }),
+                            toggleRow("trackerShowRadar", "OPT_TRACKER_SHOW_RADAR", true, function()
+                                if ns.UpdateQuestTracker then ns:UpdateQuestTracker() end
+                            end, { enabled = function() return ns:InitializeDatabase().enableTracker ~= false end }),
+                        },
+                    },
+                    {
+                        column = 2,
+                        text = { "현재 상태", "Live Status" },
+                        rows = {
+                            { kind = "note", key = "questStatusSummary", lines = 2,
+                                text = function()
+                                    local active, ready = 0, 0
+                                    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+                                        local n = C_QuestLog.GetNumQuestLogEntries() or 0
+                                        for i = 1, n do
+                                            local info = C_QuestLog.GetInfo(i)
+                                            if info and not info.isHeader and info.questID and info.questID > 0 and not info.isBounty and not info.isTask then
+                                                active = active + 1
+                                                if C_QuestLog.IsComplete and C_QuestLog.IsComplete(info.questID) then
+                                                    ready = ready + 1
+                                                end
+                                            end
+                                        end
+                                    end
+                                    local hasMF = ns.HasMapFinder and ns.HasMapFinder()
+                                    local hasGF = type(rawget(_G, "BayzUI_GroupFinderAPI")) == "table"
+                                    local shareOn = (ns.DataShare and type(ns.DataShare.isEnabled) == "function" and ns.DataShare.isEnabled())
+                                        or (ns:InitializeDatabase().questShareData and true or false)
+                                    local function badge(on)
+                                        local lbl = ns:L(on and "OPT_STATUS_ON" or "OPT_STATUS_OFF")
+                                        return (on and "|cff56c896" or "|cff7a8694") .. lbl .. "|r"
+                                    end
+                                    local l1 = format(ns:L("OPT_STATUS_ACTIVE"), active, ready)
+                                    local l2 = format(ns:L("OPT_STATUS_LINKS"), badge(hasMF), badge(hasGF), badge(shareOn))
+                                    return l1 .. "\n" .. l2
+                                end },
                         },
                     },
                     {
@@ -276,7 +340,7 @@ local function ensureWindow()
                         text = { "도구·초기화·후원", "Tools, Reset & Support" },
                         rows = {
                             { kind = "action", key = "openToday", tone = "green",
-                                text = function() return ns:L("PROGRESS_TITLE") .. " (/bzq 오늘)" end,
+                                text = function() return ns:L("PROGRESS_TITLE") .. tr(" (/bzq 오늘)", " (/bzq today)") end,
                                 run = function() if ns.Progress and ns.Progress.Open then ns.Progress.Open("today") end end },
                             { kind = "action", key = "resetTracker", tone = "steel",
                                 text = function() return ns:L("BTN_RESET_TRACKER") end,
@@ -366,7 +430,7 @@ function ns:RegisterBlizzardCanvas()
             text = tr,
             desc = function() return ns:L("CANVAS_DESC") end,
             openText = function() return ns:L("CANVAS_OPEN_BTN") end,
-            mainText = function() return ns:L("PROGRESS_TITLE") .. " (/bzq 오늘)" end,
+            mainText = function() return ns:L("PROGRESS_TITLE") .. tr(" (/bzq 오늘)", " (/bzq today)") end,
             onOpen = function() ns:ToggleSettings() end,
             onMain = function() if ns.Progress and ns.Progress.Open then ns.Progress.Open("today") end end,
             hint = function() return ns:L("CANVAS_SLASH_INFO") end,

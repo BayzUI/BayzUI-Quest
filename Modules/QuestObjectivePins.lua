@@ -131,6 +131,26 @@ local MINIMAP_MERGE = 4
 
 local function isSecret(v) return issecretvalue and issecretvalue(v) end
 
+local function hasSpawns(e)
+    if type(e) ~= "table" then return false end
+    local v4 = rawget(e, 4)
+    if type(v4) == "number" then return v4 > 0 end
+    if type(v4) == "string" then return v4 ~= "" end
+    local ps = rawget(e, "packedSpawns")
+    if type(ps) == "string" then return ps ~= "" end
+    local sp = rawget(e, "spawns")
+    return type(sp) == "table" and #sp > 0
+end
+
+local function entryPackedSpawns(e)
+    local ps = rawget(e, "packedSpawns")
+    if type(ps) == "string" then return ps end
+    local v4 = rawget(e, 4)
+    if type(v4) == "string" then return v4 end
+    if type(v4) == "number" and v4 > 0 then return e.packedSpawns end
+    return nil
+end
+
 local function engineRingsOn()
     return ns.DB and ns.DB.questEngineRings ~= false
 end
@@ -150,15 +170,36 @@ local function occupiedGrid(mapID)
     local x1, y1 = w1:GetXY()
     if not (x0 and y0 and x1 and y1) or x1 == x0 or y1 == y0 then return false end
     local grid = {}
+    local contPref = "{" .. tostring(cont0) .. ","
+    local contPat = "{" .. tostring(cont0) .. ",([^,]+),([^,]+),[^}]+}"
+    local invY, invX = 1 / (y1 - y0), 1 / (x1 - x0)
     for _, e in ipairs(ns.MapData()) do
-        if (e.kind == "npc" or e.kind == "object") and e.spawns then
-            for _, sp in ipairs(e.spawns) do
-                if sp[1] == cont0 and type(sp[2]) == "number" and type(sp[3]) == "number" then
-
-                    local mx = (sp[3] - y0) / (y1 - y0)
-                    local my = (sp[2] - x0) / (x1 - x0)
-                    if mx >= 0 and mx <= 1 and my >= 0 and my <= 1 then
-                        grid[floor(mx * GRID) * GRID + floor(my * GRID)] = true
+        if e.kind == "npc" or e.kind == "object" then
+            local ps = entryPackedSpawns(e)
+            if type(ps) == "string" then
+                if ps:find(contPref, 1, true) then
+                    for sx, sy in ps:gmatch(contPat) do
+                        local nx, ny = tonumber(sx), tonumber(sy)
+                        if nx and ny then
+                            local mx = (ny - y0) * invY
+                            local my = (nx - x0) * invX
+                            if mx >= 0 and mx <= 1 and my >= 0 and my <= 1 then
+                                grid[floor(mx * GRID) * GRID + floor(my * GRID)] = true
+                            end
+                        end
+                    end
+                end
+            else
+                local spList = rawget(e, "spawns")
+                if type(spList) == "table" then
+                    for _, sp in ipairs(spList) do
+                        if sp[1] == cont0 and type(sp[2]) == "number" and type(sp[3]) == "number" then
+                            local mx = (sp[3] - y0) * invY
+                            local my = (sp[2] - x0) * invX
+                            if mx >= 0 and mx <= 1 and my >= 0 and my <= 1 then
+                                grid[floor(mx * GRID) * GRID + floor(my * GRID)] = true
+                            end
+                        end
                     end
                 end
             end
@@ -225,7 +266,7 @@ function QuestObjectivePins.buildNameIndex()
     local locTable = type(translations) == "table" and translations[loc] or nil
     for _, e in ipairs(ns.MapData()) do
         local kind = e.kind
-        if (kind == "npc" or kind == "object") and e.id and type(e.spawns) == "table" and #e.spawns > 0 then
+        if (kind == "npc" or kind == "object") and e.id and hasSpawns(e) then
             if e.names then
                 addName(kind, e.names.enUS, e)
                 if loc ~= "enUS" then addName(kind, e.names[loc], e) end
@@ -313,7 +354,7 @@ local MAX_GUESS_ENTRIES = 80
 local dropData, dropCount = nil, 0
 
 local function addDropEntry(e)
-    if type(e) == "table" and e.id and type(e.spawns) == "table" and #e.spawns > 0 then
+    if type(e) == "table" and e.id and hasSpawns(e) then
         if e.kind == "npc" then
             npcById[e.id] = npcById[e.id] or e
         elseif e.kind == "object" then
@@ -1471,9 +1512,35 @@ local miniPoints = {}
 local miniMapID
 local miniDriver
 local miniElapsed = 0
+local miniState = { rev = 0, visible = 0, stamp = 0, placed = {}, sizes = {}, rotate = nil }
 
 local OUTDOOR_RADIUS = { [0] = 233.33, 200, 166.67, 133.33, 100, 66.67 }
 local INDOOR_RADIUS = { [0] = 150, 120, 90, 60, 40, 25 }
+
+local function refreshRotateMinimap()
+    local getCVar = (C_CVar and C_CVar.GetCVar) or (type(GetCVar) == "function" and GetCVar) or nil
+    if not getCVar then
+        miniState.rotate = false
+        return false
+    end
+    local okCVar, rotateValue = pcall(getCVar, "rotateMinimap")
+    miniState.rotate = (okCVar and rotateValue == "1") or false
+    return miniState.rotate
+end
+
+local function mapWorldSize(mapID)
+    local cached = miniState.sizes[mapID]
+    if cached then return cached[1], cached[2] end
+    if C_Map and C_Map.GetMapWorldSize then
+        local okSize, mapW, mapH = pcall(C_Map.GetMapWorldSize, mapID)
+        if okSize and type(mapW) == "number" and type(mapH) == "number"
+            and not isSecret(mapW) and not isSecret(mapH) and mapW > 0 and mapH > 0 then
+            miniState.sizes[mapID] = { mapW, mapH }
+            return mapW, mapH
+        end
+    end
+    return nil, nil
+end
 
 local function minimapRadiusYards()
     if C_Minimap and C_Minimap.GetViewRadius then
@@ -1488,7 +1555,12 @@ local function minimapRadiusYards()
 end
 
 local function hideMinimap()
-    for _, pin in ipairs(miniPins) do pin:Hide() end
+    for i = 1, #miniPins do miniPins[i]:Hide() end
+    miniState.visible = 0
+    miniState.lastRev = nil
+    miniState.lastMapID = nil
+    miniState.lastPx = nil
+    miniState.lastPy = nil
 end
 
 local function obtainMiniPin(index)
@@ -1521,66 +1593,106 @@ local function playerMapPosition(mapID)
 end
 
 function QuestObjectivePins.updateMinimap()
-    if not (Minimap and miniMapID and #miniPoints > 0 and enabled() and bzMapOn()) then hideMinimap() return end
-    local px, py = playerMapPosition(miniMapID)
-    local radius = minimapRadiusYards()
-    local okSize, mapW, mapH = false, nil, nil
-    if C_Map and C_Map.GetMapWorldSize then okSize, mapW, mapH = pcall(C_Map.GetMapWorldSize, miniMapID) end
-    if not (px and radius and okSize and type(mapW) == "number" and type(mapH) == "number"
-        and not isSecret(mapW) and not isSecret(mapH) and mapW > 0 and mapH > 0) then
-        hideMinimap()
+    if not (Minimap and miniMapID and #miniPoints > 0 and enabled() and bzMapOn()) then
+        if miniState.visible > 0 or miniState.lastRev ~= nil then hideMinimap() end
         return
     end
-    local getCVar = (C_CVar and C_CVar.GetCVar) or (type(GetCVar) == "function" and GetCVar) or nil
-    local okCVar, rotateValue = false, nil
-    if getCVar then okCVar, rotateValue = pcall(getCVar, "rotateMinimap") end
-    local rotate = okCVar and rotateValue == "1"
+    local px, py = playerMapPosition(miniMapID)
+    local radius = minimapRadiusYards()
+    local mapW, mapH = mapWorldSize(miniMapID)
+    if not (px and radius and mapW and mapH) then
+        if miniState.visible > 0 or miniState.lastRev ~= nil then hideMinimap() end
+        return
+    end
+    local rotate = miniState.rotate
+    if rotate == nil then rotate = refreshRotateMinimap() end
     local facing = 0
     if rotate then
         facing = type(GetPlayerFacing) == "function" and GetPlayerFacing() or nil
-        if type(facing) ~= "number" or isSecret(facing) then hideMinimap() return end
+        if type(facing) ~= "number" or isSecret(facing) then
+            if miniState.visible > 0 or miniState.lastRev ~= nil then hideMinimap() end
+            return
+        end
     end
-    local cf, sf = cos(facing), sin(facing)
     local halfW = (Minimap:GetWidth() or 0) / 2
-    if halfW <= 0 then hideMinimap() return end
+    if halfW <= 0 then
+        if miniState.visible > 0 or miniState.lastRev ~= nil then hideMinimap() end
+        return
+    end
+    if miniState.lastRev == miniState.rev and miniState.lastMapID == miniMapID
+        and miniState.lastRadius == radius and miniState.lastRotate == rotate and miniState.lastHalfW == halfW
+        and miniState.lastPx and abs(px - miniState.lastPx) < 1e-5 and abs(py - miniState.lastPy) < 1e-5
+        and (not rotate or (miniState.lastFacing and abs(facing - miniState.lastFacing) < 0.005)) then
+        return
+    end
+    miniState.lastRev, miniState.lastMapID = miniState.rev, miniMapID
+    miniState.lastPx, miniState.lastPy = px, py
+    miniState.lastRadius, miniState.lastFacing = radius, facing
+    miniState.lastRotate, miniState.lastHalfW = rotate, halfW
+
+    local cf, sf = rotate and cos(facing) or 1, rotate and sin(facing) or 0
     local scale = halfW / radius
     local limit = radius * 0.94
-    local placed = {}
+    local limitSq = limit * limit
+    local stamp = miniState.stamp + 1
+    miniState.stamp = stamp
+    local placed = miniState.placed
     local count = 0
-    for _, p in ipairs(miniPoints) do
+    for i = 1, #miniPoints do
+        local p = miniPoints[i]
         local east = (p.x - px) * mapW
-        local north = -(p.y - py) * mapH
-        if abs(east) <= limit and abs(north) <= limit and sqrt(east * east + north * north) <= limit then
-            local ex, ny = east, north
-            if rotate then
-                ex = east * cf + north * sf
-                ny = -east * sf + north * cf
-            end
-            local sx, sy = ex * scale, ny * scale
-            local key = floor(sx / MINIMAP_MERGE) .. ":" .. floor(sy / MINIMAP_MERGE) .. ":" .. tostring(p.group.items[1].quest.id)
-            if not placed[key] and count < MAX_MINIMAP_DOTS then
-                placed[key] = true
-                count = count + 1
-                local pin = obtainMiniPin(count)
-                pin.group = p.group
-                local c = p.color
-                pin.fill:SetVertexColor(c[1], c[2], c[3], 1)
-                local size = p.group.isArea and (MINIMAP_DOT_SIZE + 4) or MINIMAP_DOT_SIZE
-                pin:SetSize(size, size)
-                pin.border:SetSize(size, size)
-                pin.fill:SetSize(size - 2, size - 2)
-                pin:ClearAllPoints()
-                pin:SetPoint("CENTER", Minimap, "CENTER", sx, sy)
-                pin:Show()
+        if east >= -limit and east <= limit then
+            local north = -(p.y - py) * mapH
+            if north >= -limit and north <= limit and (east * east + north * north) <= limitSq then
+                local ex, ny = east, north
+                if rotate then
+                    ex = east * cf + north * sf
+                    ny = -east * sf + north * cf
+                end
+                local sx, sy = ex * scale, ny * scale
+                local qid = p.qid or (p.group.items[1] and p.group.items[1].quest and p.group.items[1].quest.id) or 0
+                local qBucket = placed[qid]
+                if not qBucket then
+                    qBucket = {}
+                    placed[qid] = qBucket
+                end
+                local cell = (floor(sx / MINIMAP_MERGE) + 1024) * 2048 + (floor(sy / MINIMAP_MERGE) + 1024)
+                if qBucket[cell] ~= stamp and count < MAX_MINIMAP_DOTS then
+                    qBucket[cell] = stamp
+                    count = count + 1
+                    local pin = obtainMiniPin(count)
+                    pin.group = p.group
+                    local c = p.color
+                    local cr, cg, cb = c[1], c[2], c[3]
+                    if pin.cr ~= cr or pin.cg ~= cg or pin.cb ~= cb then
+                        pin.cr, pin.cg, pin.cb = cr, cg, cb
+                        pin.fill:SetVertexColor(cr, cg, cb, 1)
+                    end
+                    local size = p.group.isArea and (MINIMAP_DOT_SIZE + 4) or MINIMAP_DOT_SIZE
+                    if pin.curSize ~= size then
+                        pin.curSize = size
+                        pin:SetSize(size, size)
+                        pin.border:SetSize(size, size)
+                        pin.fill:SetSize(size - 2, size - 2)
+                    end
+                    pin:ClearAllPoints()
+                    pin:SetPoint("CENTER", Minimap, "CENTER", sx, sy)
+                    if not pin:IsShown() then pin:Show() end
+                end
             end
         end
     end
-    for i = count + 1, #miniPins do miniPins[i]:Hide() end
+    for i = count + 1, miniState.visible do miniPins[i]:Hide() end
+    miniState.visible = count
 end
 
 function QuestObjectivePins.rebuildMinimapPoints()
     miniPoints = {}
     miniMapID = nil
+    miniState.rev = miniState.rev + 1
+    miniState.lastRev = nil
+    miniState.placed = {}
+    refreshRotateMinimap()
     if not enabled() or #quests == 0 or not Minimap then
         hideMinimap()
         if miniDriver then miniDriver:Hide() end
@@ -1601,9 +1713,10 @@ function QuestObjectivePins.rebuildMinimapPoints()
                 if obj.entries and not obj.finished and spotsAllowed(obj, mapID) then
                     local color = objectiveColor(obj, quest)
                     local group = { color = color, items = { { quest = quest, objectives = { obj } } } }
+                    local qid = quest.id
                     eachSpot(obj.entries, mapID, project, function(mx, my)
-                        miniPoints[#miniPoints + 1] = { x = mx, y = my, color = color, group = group }
-                        miniWithDots[quest.id] = true
+                        miniPoints[#miniPoints + 1] = { x = mx, y = my, color = color, group = group, qid = qid }
+                        miniWithDots[qid] = true
                     end, obj.guess)
                 end
             end
@@ -1618,7 +1731,7 @@ function QuestObjectivePins.rebuildMinimapPoints()
                     and not isSecret(qid) and not isSecret(x) and not isSecret(y) and questByID[qid]
                     and not miniWithDots[qid] and ringPlaceOK(mapID, x, y) then
                     local quest = questByID[qid]
-                    miniPoints[#miniPoints + 1] = { x = x, y = y, color = quest.color,
+                    miniPoints[#miniPoints + 1] = { x = x, y = y, color = quest.color, qid = qid,
                         group = { isArea = true, items = { { quest = quest } } } }
                 end
             end
@@ -1689,6 +1802,82 @@ end
 
 QuestObjectivePins.requestGuide = guideFromQuestLog
 
+local detailsButtonsBar
+local function ensureDetailsButtons(questID)
+    if InCombatLockdown and InCombatLockdown() then return end
+    local qmf = _G.QuestMapFrame
+    local details = qmf and qmf.DetailsFrame
+    if not details then return end
+    questID = tonumber(questID)
+    if not questID or isSecret(questID) or questID <= 0 then
+        if detailsButtonsBar then detailsButtonsBar:Hide() end
+        return
+    end
+    if not detailsButtonsBar then
+        local bar = CreateFrame("Frame", "BayzUIQuest_DetailsActions", details)
+        bar:SetSize(134, 22)
+        bar:SetPoint("TOPRIGHT", details, "TOPRIGHT", -6, -4)
+        bar:SetFrameLevel(((details.GetFrameLevel and details:GetFrameLevel()) or 1) + 12)
+        local function makeActionBtn(w, accentRGB, onClick, tipKey)
+            local btn = CreateFrame("Button", nil, bar, BackdropTemplateMixin and "BackdropTemplate" or nil)
+            btn:SetSize(w, 20)
+            if btn.SetBackdrop then
+                btn:SetBackdrop({
+                    bgFile = "Interface\\Buttons\\WHITE8X8",
+                    edgeFile = "Interface\\Buttons\\WHITE8X8",
+                    edgeSize = 1,
+                })
+                btn:SetBackdropColor(0.08, 0.12, 0.16, 0.94)
+                btn:SetBackdropBorderColor(accentRGB[1], accentRGB[2], accentRGB[3], 0.85)
+            end
+            btn.label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            btn.label:SetPoint("CENTER", 0, 0)
+            btn.label:SetTextColor(0.95, 0.97, 0.99, 1)
+            local look = rawget(_G, "BayzUILook")
+            if look and look.Text then pcall(look.Text, btn.label, "outline") end
+            btn:SetScript("OnClick", onClick)
+            btn:SetScript("OnEnter", function(self)
+                if self.SetBackdropColor then self:SetBackdropColor(0.14, 0.21, 0.28, 0.98) end
+                if GameTooltip then
+                    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                    GameTooltip:SetText(ns:L(tipKey), accentRGB[1], accentRGB[2], accentRGB[3], 1, true)
+                    GameTooltip:Show()
+                end
+            end)
+            btn:SetScript("OnLeave", function(self)
+                if self.SetBackdropColor then self:SetBackdropColor(0.08, 0.12, 0.16, 0.94) end
+                if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            end)
+            return btn
+        end
+        bar.pinBtn = makeActionBtn(60, { 0.48, 0.64, 0.97 }, function()
+            local qid = bar.questID
+            if qid and QuestObjectivePins.guideTo then pcall(QuestObjectivePins.guideTo, qid) end
+        end, "DETAILS_PIN_TIP")
+        bar.pinBtn:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
+        bar.lfgBtn = makeActionBtn(68, { 0.34, 0.84, 0.58 }, function()
+            local qid = bar.questID
+            if not qid then return end
+            local gf = rawget(_G, "BayzUI_GroupFinderAPI")
+            local title = (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ""
+            local link = (type(GetQuestLink) == "function" and GetQuestLink(qid)) or nil
+            if type(gf) == "table" and type(gf.OpenForQuest) == "function" then
+                pcall(gf.OpenForQuest, qid, title, link)
+            elseif ns.PrintMsg then
+                ns:PrintMsg(ns:L("TRACKER_GROUPFINDER_MISSING"))
+            end
+        end, "DETAILS_LFG_TIP")
+        bar.lfgBtn:SetPoint("RIGHT", bar.pinBtn, "LEFT", -4, 0)
+        detailsButtonsBar = bar
+    end
+    detailsButtonsBar.questID = questID
+    detailsButtonsBar.pinBtn.label:SetText(ns:L("DETAILS_PIN_BTN"))
+    detailsButtonsBar.lfgBtn.label:SetText(ns:L("DETAILS_LFG_BTN"))
+    local hasGF = type(rawget(_G, "BayzUI_GroupFinderAPI")) == "table"
+    detailsButtonsBar.lfgBtn:SetAlpha(hasGF and 1 or 0.55)
+    detailsButtonsBar:Show()
+end
+
 local function installQuestLogHooks()
     if questLogHooked then return end
     if type(QuestMapFrame_ShowQuestDetails) == "function" then
@@ -1696,6 +1885,7 @@ local function installQuestLogHooks()
         hooksecurefunc("QuestMapFrame_ShowQuestDetails", function(questID)
 
             if WorldMapFrame and WorldMapFrame:IsShown() then guideFromQuestLog(questID) end
+            pcall(ensureDetailsButtons, questID)
         end)
         questLogHooked = true
     end
@@ -1737,7 +1927,7 @@ end
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE",
     "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "LOOT_OPENED",
-    "BAG_UPDATE_DELAYED" }) do
+    "BAG_UPDATE_DELAYED", "CVAR_UPDATE" }) do
     pcall(events.RegisterEvent, events, event)
 end
 
@@ -1875,6 +2065,13 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 end
 
 events:SetScript("OnEvent", function(_, event, arg1)
+    if event == "CVAR_UPDATE" then
+        if arg1 == "rotateMinimap" or arg1 == "ROTATE_MINIMAP" or arg1 == nil then
+            refreshRotateMinimap()
+            miniState.lastRev = nil
+        end
+        return
+    end
     if event == "LOOT_OPENED" then
         pcall(learnFromLoot)
         return
@@ -2106,6 +2303,307 @@ function QuestObjectivePins.guideTo(questID)
 end
 
 ns.RefreshQuestObjectivePins = QuestObjectivePins.refreshAll
+
+do
+    local function playerPosFull()
+        if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then
+            return nil
+        end
+        local okMap, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+        if not okMap or type(mapID) ~= "number" or isSecret(mapID) or mapID <= 0 then return nil end
+        local okPos, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+        if not okPos or not pos then return nil end
+        local mx, my
+        if type(pos.GetXY) == "function" then
+            mx, my = pos:GetXY()
+        else
+            mx, my = pos.x, pos.y
+        end
+        if type(mx) ~= "number" or type(my) ~= "number" or isSecret(mx) or isSecret(my) then
+            mx, my = nil, nil
+        elseif mx == 0 and my == 0 then
+            mx, my = nil, nil
+        end
+        local cont, wx, wy
+        if C_Map.GetWorldPosFromMapPos then
+            local okW, c, w = pcall(C_Map.GetWorldPosFromMapPos, mapID, pos)
+            if okW and type(c) == "number" and not isSecret(c) and type(w) == "table" then
+                local x, y = w.x, w.y
+                if type(x) ~= "number" and type(w.GetXY) == "function" then x, y = w:GetXY() end
+                if type(x) == "number" and type(y) == "number" and not isSecret(x) and not isSecret(y) then
+                    cont, wx, wy = c, x, y
+                end
+            end
+        end
+        return cont, wx, wy, mapID, mx, my
+    end
+
+    QuestObjectivePins.GetPlayerPos = playerPosFull
+
+    function QuestObjectivePins.FormatDistance(yards)
+        if type(yards) ~= "number" or isSecret(yards) or yards ~= yards then return nil end
+        if yards < 0 or yards >= 1000000 then return nil end
+        if yards < 1000 then
+            return string.format("%dm", floor(yards + 0.5))
+        end
+        return string.format("%.1fkm", yards / 1000)
+    end
+
+    local function scanEntryNoUnpack(entry, pCont, pWx, pWy, secondHalfOnly)
+        if type(entry) ~= "table" then return nil end
+        local bestSq, bx, by, bc
+        local fbC, fbX, fbY
+        local spList = rawget(entry, "spawns")
+        if type(spList) == "table" then
+            local total = #spList
+            local startIdx = 1
+            if secondHalfOnly and total >= 2 and total % 2 == 0 then
+                startIdx = floor(total / 2) + 1
+            end
+            local stopIdx = math.min(total, startIdx + MAX_SPAWNS_PER_ENTRY - 1)
+            for i = startIdx, stopIdx do
+                local sp = spList[i]
+                if type(sp) == "table" and type(sp[1]) == "number" and type(sp[2]) == "number" and type(sp[3]) == "number" then
+                    if not fbC then fbC, fbX, fbY = sp[1], sp[2], sp[3] end
+                    if pCont and sp[1] == pCont then
+                        local dx, dy = sp[2] - pWx, sp[3] - pWy
+                        local dSq = dx * dx + dy * dy
+                        if not bestSq or dSq < bestSq then
+                            bestSq, bc, bx, by = dSq, sp[1], sp[2], sp[3]
+                        end
+                    end
+                end
+            end
+            return bestSq, bc, bx, by, fbC, fbX, fbY
+        end
+
+        local ps = entryPackedSpawns(entry)
+        if type(ps) ~= "string" or ps == "" then return nil end
+
+        if secondHalfOnly then
+            local allC, allX, allY = {}, {}, {}
+            local count = 0
+            for sc, sx, sy in ps:gmatch("{([^,]+),([^,]+),([^,]+),[^}]*}") do
+                local nc, nx, ny = tonumber(sc), tonumber(sx), tonumber(sy)
+                if nc and nx and ny then
+                    count = count + 1
+                    allC[count], allX[count], allY[count] = nc, nx, ny
+                    if count >= MAX_SPAWNS_PER_ENTRY then break end
+                end
+            end
+            local startIdx = (count >= 2 and count % 2 == 0) and (floor(count / 2) + 1) or 1
+            for i = startIdx, count do
+                local nc, nx, ny = allC[i], allX[i], allY[i]
+                if not fbC then fbC, fbX, fbY = nc, nx, ny end
+                if pCont and nc == pCont then
+                    local dx, dy = nx - pWx, ny - pWy
+                    local dSq = dx * dx + dy * dy
+                    if not bestSq or dSq < bestSq then
+                        bestSq, bc, bx, by = dSq, nc, nx, ny
+                    end
+                end
+            end
+            return bestSq, bc, bx, by, fbC, fbX, fbY
+        end
+
+        if pCont then
+            local contPref = "{" .. tostring(pCont) .. ","
+            if ps:find(contPref, 1, true) then
+                local contPat = "{" .. tostring(pCont) .. ",([^,]+),([^,]+),[^}]*}"
+                local seen = 0
+                for sx, sy in ps:gmatch(contPat) do
+                    local nx, ny = tonumber(sx), tonumber(sy)
+                    if nx and ny then
+                        local dx, dy = nx - pWx, ny - pWy
+                        local dSq = dx * dx + dy * dy
+                        if not bestSq or dSq < bestSq then
+                            bestSq, bc, bx, by = dSq, pCont, nx, ny
+                        end
+                        seen = seen + 1
+                        if seen >= MAX_SPAWNS_PER_ENTRY then break end
+                    end
+                end
+            end
+        end
+        if not bestSq then
+            local sc, sx, sy = ps:match("{([^,]+),([^,]+),([^,]+),[^}]*}")
+            local nc, nx, ny = tonumber(sc), tonumber(sx), tonumber(sy)
+            if nc and nx and ny then fbC, fbX, fbY = nc, nx, ny end
+        end
+        return bestSq, bc, bx, by, fbC, fbX, fbY
+    end
+
+    local function distFromMapPoint(mapID, x, y, pCont, pWx, pWy, pMapID, pMx, pMy)
+        if not (type(mapID) == "number" and type(x) == "number" and type(y) == "number") then return nil, false end
+        if C_Map and C_Map.GetWorldPosFromMapPos and type(CreateVector2D) == "function" then
+            local okVec, vec = pcall(CreateVector2D, x, y)
+            if okVec and vec then
+                local okW, c, w = pcall(C_Map.GetWorldPosFromMapPos, mapID, vec)
+                if okW and type(c) == "number" and not isSecret(c) and type(w) == "table" then
+                    local wx, wy = w.x, w.y
+                    if type(wx) ~= "number" and type(w.GetXY) == "function" then wx, wy = w:GetXY() end
+                    if type(wx) == "number" and type(wy) == "number" and not isSecret(wx) and not isSecret(wy) then
+                        if pCont and c == pCont then
+                            local dx, dy = wx - pWx, wy - pWy
+                            return sqrt(dx * dx + dy * dy), true, c, wx, wy
+                        end
+                        return nil, false, c, wx, wy
+                    end
+                end
+            end
+        end
+        if pMapID and mapID == pMapID and pMx and pMy then
+            local mapW, mapH = mapWorldSize(mapID)
+            if mapW and mapH then
+                local east = (x - pMx) * mapW
+                local north = -(y - pMy) * mapH
+                return sqrt(east * east + north * north), true
+            end
+        end
+        return nil, (pMapID ~= nil and mapID == pMapID)
+    end
+
+    local lazyBuilt = false
+    function QuestObjectivePins.GetQuestDistance(questID, isComplete, pCont, pWx, pWy, pMapID, pMx, pMy)
+        questID = tonumber(questID)
+        if not questID or isSecret(questID) then return nil, nil end
+        if pCont == nil and pMapID == nil then
+            pCont, pWx, pWy, pMapID, pMx, pMy = playerPosFull()
+        end
+        local qlp = ns.QuestLogPins
+        local complete = isComplete == true or isComplete == 1
+        if isComplete == nil and qlp and qlp.isQuestComplete then
+            complete = qlp.isQuestComplete(questID) and true or false
+        end
+
+        local bestSq, bc, bx, by
+        local fbC, fbX, fbY
+        local bestLabel
+
+        local function considerEntry(entry, secondHalfOnly, label)
+            local dSq, c, x, y, fc, fx, fy = scanEntryNoUnpack(entry, pCont, pWx, pWy, secondHalfOnly)
+            if dSq and (not bestSq or dSq < bestSq) then
+                bestSq, bc, bx, by, bestLabel = dSq, c, x, y, label
+            elseif not fbC and fc then
+                fbC, fbX, fbY = fc, fx, fy
+                if not bestLabel then bestLabel = label end
+            end
+        end
+
+        if complete then
+            local sources = ns.QuestSources
+            if sources and type(sources.turnInEntries) == "function" then
+                local okSrc, entries = pcall(sources.turnInEntries, questID)
+                if okSrc and type(entries) == "table" then
+                    for _, entry in ipairs(entries) do
+                        local nm = sources.nameOf and sources.nameOf(entry) or nil
+                        considerEntry(entry, false, nm)
+                    end
+                end
+            end
+            if not bestSq and qlp and type(qlp.questEntry) == "function" then
+                local qe = qlp.questEntry(questID)
+                if type(qe) == "table" then
+                    local flags = rawget(qe, 5) or rawget(qe, "flags") or 0
+                    local noGiver = type(flags) == "number" and (flags % 2 == 1)
+                    considerEntry(qe, not noGiver, nil)
+                end
+            end
+        else
+            if not questByID[questID] and not lazyBuilt and enabled() and not (InCombatLockdown and InCombatLockdown()) then
+                lazyBuilt = true
+                QuestObjectivePins.rebuildQuests()
+            end
+            local quest = questByID[questID]
+            if quest and type(quest.objectives) == "table" then
+                for tier = 1, 3 do
+                    local tierFound = false
+                    for _, obj in ipairs(quest.objectives) do
+                        if obj.entries and not obj.finished then
+                            local objTier = 1
+                            if obj.mention then objTier = (obj.learned or obj.noteKey) and 2 or 3 end
+                            if objTier == tier then
+                                local lbl = objectiveName(obj)
+                                for _, entry in ipairs(obj.entries) do
+                                    considerEntry(entry, false, lbl)
+                                    tierFound = true
+                                end
+                            end
+                        end
+                    end
+                    if bestSq or (tierFound and tier < 3) then break end
+                end
+            end
+        end
+
+        if bestSq then
+            local dist = sqrt(bestSq)
+            local sp = { bc, bx, by, 0 }
+            local project = ns.MapProjector and ns.MapProjector() or ns.ProjectSpawnToWorldMapCoords
+            local mapID, mx, my
+            if project then mapID, mx, my = project(sp, nil) end
+            return dist, {
+                mapID = mapID or pMapID,
+                x = mx,
+                y = my,
+                spawn = sp,
+                worldCont = bc,
+                worldX = bx,
+                worldY = by,
+                sameContinent = true,
+                distYards = dist,
+                isTurnIn = complete,
+                label = bestLabel,
+            }
+        end
+
+        local emapID, ex, ey = engineQuestPoint(questID)
+        if emapID and ex and ey then
+            local dist, sameCont, wc, wx, wy = distFromMapPoint(emapID, ex, ey, pCont, pWx, pWy, pMapID, pMx, pMy)
+            local sp = (wc and wx and wy) and { wc, wx, wy, 0 } or { -1, emapID, ex, ey }
+            return dist, {
+                mapID = emapID,
+                x = ex,
+                y = ey,
+                spawn = sp,
+                worldCont = wc,
+                worldX = wx,
+                worldY = wy,
+                sameContinent = sameCont,
+                distYards = dist,
+                isTurnIn = complete,
+                label = bestLabel,
+            }
+        end
+
+        if fbC and fbX and fbY then
+            local sp = { fbC, fbX, fbY, 0 }
+            local project = ns.MapProjector and ns.MapProjector() or ns.ProjectSpawnToWorldMapCoords
+            local mapID, mx, my
+            if project then mapID, mx, my = project(sp, nil) end
+            return nil, {
+                mapID = mapID,
+                x = mx,
+                y = my,
+                spawn = sp,
+                worldCont = fbC,
+                worldX = fbX,
+                worldY = fbY,
+                sameContinent = false,
+                distYards = nil,
+                isTurnIn = complete,
+                label = bestLabel,
+            }
+        end
+        return nil, nil
+    end
+
+    local origRebuild = QuestObjectivePins.rebuildQuests
+    QuestObjectivePins.rebuildQuests = function(...)
+        lazyBuilt = true
+        return origRebuild(...)
+    end
+end
 
 do
     local share = _G.BayzUI_Share

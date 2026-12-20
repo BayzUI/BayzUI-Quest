@@ -45,6 +45,11 @@ local resizeBarBottom
 local currentScrollOffset = 0
 local maxScrollOffset = 0
 local hasResizingTracker = false
+local activeResizeHandle = nil
+local pendingStopTrackerDrag = false
+local pendingPersistTrackerPos = false
+local pendingHideOverlay = false
+local startHoverWatch
 local linePool = {}
 local itemBtnPool = {}
 local questMetaCache = {}
@@ -55,6 +60,23 @@ local refreshPending = false
 local defaultTrackerHiddenByUs = false
 local defaultTrackerHooked = false
 local defaultTrackerVisibilityQueued = false
+local trackerExtras = {
+    distCache = {},
+    radarItems = {},
+    lastDistCont = nil,
+    lastDistX = nil,
+    lastDistY = nil,
+    lastDistMap = nil,
+    lastDistAt = 0,
+    distDirty = true,
+    radarFrame = nil,
+    radarRows = {},
+    contextMenu = nil,
+    menuDismiss = nil,
+    moveWatch = nil,
+    moveElapsed = 0,
+    isMoving = false,
+}
 
 function ObjectiveTrackerController.hasInCombat()
     return InCombatLockdown and InCombatLockdown()
@@ -157,19 +179,45 @@ function ObjectiveTrackerController.resolveItemCountSafe(itemID)
     return 0
 end
 
+local function isSecretValue(v)
+    return type(issecretvalue) == "function" and issecretvalue(v) == true
+end
+
+local function safePlainNumber(v)
+    if v == nil or isSecretValue(v) then return nil end
+    local ok, n = pcall(tonumber, v)
+    if not ok or type(n) ~= "number" or isSecretValue(n) or n ~= n then return nil end
+    return n
+end
+
+local function isCooldownEnabled(val)
+    return val == 1 or val == true
+end
+
+local function safeCooldownResult(stateFlag, dataEntry, recordEntry)
+    local start = safePlainNumber(stateFlag) or 0
+    local duration = safePlainNumber(dataEntry) or 0
+    local enabled = 0
+    if recordEntry ~= nil and not isSecretValue(recordEntry) then
+        local ok, isOn = pcall(isCooldownEnabled, recordEntry)
+        if ok and isOn then enabled = 1 end
+    end
+    return start, duration, enabled
+end
+
 function ObjectiveTrackerController.resolveItemCooldownSafe(itemID)
-    if not itemID then return 0, 0, 0 end
+    if not itemID or isSecretValue(itemID) then return 0, 0, 0 end
     if C_Container and type(C_Container.GetItemCooldown) == "function" then
         local isCallOk, stateFlag, dataEntry, recordEntry = pcall(C_Container.GetItemCooldown, itemID)
-        if isCallOk then return tonumber(stateFlag) or 0, tonumber(dataEntry) or 0, (recordEntry == 1 or recordEntry == true) and 1 or 0 end
+        if isCallOk then return safeCooldownResult(stateFlag, dataEntry, recordEntry) end
     end
     if C_Item and type(C_Item.GetItemCooldown) == "function" then
         local isCallOk, stateFlag, dataEntry, recordEntry = pcall(C_Item.GetItemCooldown, itemID)
-        if isCallOk then return tonumber(stateFlag) or 0, tonumber(dataEntry) or 0, (recordEntry == 1 or recordEntry == true) and 1 or 0 end
+        if isCallOk then return safeCooldownResult(stateFlag, dataEntry, recordEntry) end
     end
     if type(GetItemCooldown) == "function" then
         local isCallOk, stateFlag, dataEntry, recordEntry = pcall(GetItemCooldown, itemID)
-        if isCallOk then return tonumber(stateFlag) or 0, tonumber(dataEntry) or 0, (recordEntry == 1 or recordEntry == true) and 1 or 0 end
+        if isCallOk then return safeCooldownResult(stateFlag, dataEntry, recordEntry) end
     end
     return 0, 0, 0
 end
@@ -401,6 +449,19 @@ function ObjectiveTrackerController.resolveShortTagSuffix(tagID, tagName)
     return "+"
 end
 
+function ObjectiveTrackerController.isGroupQuestTag(tagID, tagName, suggestedGroup, tagSuffix)
+    if issecretvalue then
+        if issecretvalue(tagID) then tagID = nil end
+        if issecretvalue(tagName) then tagName = nil end
+        if issecretvalue(suggestedGroup) then suggestedGroup = nil end
+    end
+    if type(suggestedGroup) == "number" and suggestedGroup > 1 then return true end
+    if tagID == 1 or tagID == 81 or tagID == 62 or tagID == 85 or tagID == 88 or tagID == 89 then return true end
+    if tagName and (tagName == ELITE or tagName == GROUP or tagName == LFG_TYPE_DUNGEON or tagName == LFG_TYPE_RAID) then return true end
+    if tagSuffix == "+" or tagSuffix == "D" or tagSuffix == "R" then return true end
+    return false
+end
+
 function ObjectiveTrackerController.gatherWatchedQuestRecords()
     ObjectiveTrackerController.installQuestWatchHooks()
     local savedDB = ns:InitializeDatabase()
@@ -418,7 +479,7 @@ function ObjectiveTrackerController.gatherWatchedQuestRecords()
     local totalActiveQuests = 0
     local listedQuests = 0
 
-    local function addQuestRecord(questID, logIndex, title, level, zoneName, isComplete, tagSuffix)
+    local function addQuestRecord(questID, logIndex, title, level, zoneName, isComplete, tagSuffix, isGroupQuest)
         if not questID or seenQuest[questID] then return end
         seenQuest[questID] = true
         totalActiveQuests = totalActiveQuests + 1
@@ -480,6 +541,7 @@ function ObjectiveTrackerController.gatherWatchedQuestRecords()
             zoneName = zName,
             isComplete = isComplete,
             tagSuffix = tagSuffix or "",
+            isGroupQuest = isGroupQuest and true or false,
             objectives = objectives,
             itemID = itemID,
             itemIcon = itemIcon,
@@ -508,19 +570,31 @@ function ObjectiveTrackerController.gatherWatchedQuestRecords()
                         hasComp = 1
                     end
                     local tagSuffix = ""
+                    local tagID, tagName = nil, nil
                     if C_QuestLog.GetQuestTagInfo then
                         local okT, tagInfo = pcall(C_QuestLog.GetQuestTagInfo, qID)
                         if okT and tagInfo then
-                            tagSuffix = ObjectiveTrackerController.resolveShortTagSuffix(tagInfo.tagID, tagInfo.tagName)
+                            tagID, tagName = tagInfo.tagID, tagInfo.tagName
+                            tagSuffix = ObjectiveTrackerController.resolveShortTagSuffix(tagID, tagName)
                         end
                     end
+                    local suggestedGroup = apiInfo.suggestedGroup
+                    if (type(suggestedGroup) ~= "number" or (issecretvalue and issecretvalue(suggestedGroup)))
+                        and C_QuestLog.GetSuggestedGroupSize then
+                        local okG, gSize = pcall(C_QuestLog.GetSuggestedGroupSize, qID)
+                        if okG and type(gSize) == "number" and not (issecretvalue and issecretvalue(gSize)) then
+                            suggestedGroup = gSize
+                        end
+                    end
+                    local isGroupQuest = ObjectiveTrackerController.isGroupQuestTag(tagID, tagName, suggestedGroup, tagSuffix)
                     questMetaCache[qID] = {
                         title = apiInfo.title,
                         level = apiInfo.level,
                         zoneName = currentHeader,
                         tagSuffix = tagSuffix,
+                        isGroupQuest = isGroupQuest,
                     }
-                    addQuestRecord(qID, indexEntry, apiInfo.title, apiInfo.level, currentHeader, hasComp, tagSuffix)
+                    addQuestRecord(qID, indexEntry, apiInfo.title, apiInfo.level, currentHeader, hasComp, tagSuffix, isGroupQuest)
                 end
             end
         end
@@ -555,10 +629,12 @@ function ObjectiveTrackerController.gatherWatchedQuestRecords()
                         local level = (apiInfo and apiInfo.level) or (meta and meta.level) or (C_QuestLog.GetQuestDifficultyLevel and C_QuestLog.GetQuestDifficultyLevel(qID)) or (UnitLevel and UnitLevel("player")) or 1
                         local zoneName = (meta and meta.zoneName) or ns:L("TRACKER_OTHER_ZONE")
                         local tagSuffix = (meta and meta.tagSuffix) or ""
+                        local isGroupQuest = (meta and meta.isGroupQuest) or false
                         if tagSuffix == "" and C_QuestLog.GetQuestTagInfo then
                             local okT, tagInfo = pcall(C_QuestLog.GetQuestTagInfo, qID)
                             if okT and tagInfo then
                                 tagSuffix = ObjectiveTrackerController.resolveShortTagSuffix(tagInfo.tagID, tagInfo.tagName)
+                                isGroupQuest = isGroupQuest or ObjectiveTrackerController.isGroupQuestTag(tagInfo.tagID, tagInfo.tagName, apiInfo and apiInfo.suggestedGroup, tagSuffix)
                             end
                         end
                         local hasComp = 0
@@ -572,8 +648,9 @@ function ObjectiveTrackerController.gatherWatchedQuestRecords()
                             level = level,
                             zoneName = zoneName,
                             tagSuffix = tagSuffix,
+                            isGroupQuest = isGroupQuest,
                         }
-                        addQuestRecord(qID, logIdx, title, level, zoneName, hasComp, tagSuffix)
+                        addQuestRecord(qID, logIdx, title, level, zoneName, hasComp, tagSuffix, isGroupQuest)
                     end
                 else
                     questMetaCache[qID] = nil
@@ -595,7 +672,8 @@ function ObjectiveTrackerController.gatherWatchedQuestRecords()
             elseif questID and questID > 0 then
                 local hasComp = (isComplete == 1 and 1) or (isComplete == -1 and -1) or 0
                 local tagSuffix = questTag and "+" or ""
-                addQuestRecord(questID, indexEntry, title, level, currentHeader, hasComp, tagSuffix)
+                local isGroupQuest = ObjectiveTrackerController.isGroupQuestTag(nil, questTag, nil, tagSuffix)
+                addQuestRecord(questID, indexEntry, title, level, currentHeader, hasComp, tagSuffix, isGroupQuest)
             end
         end
     end
@@ -627,10 +705,15 @@ function ObjectiveTrackerController.resolveQuestLogClickTarget(questID)
 end
 
 function ObjectiveTrackerController.hideQuestOverlay()
-    if not questOverlay or ObjectiveTrackerController.hasInCombat() then return end
+    if not questOverlay then return end
     questOverlay:SetScript("OnUpdate", nil)
-    questOverlay:Hide()
     questOverlay.line = nil
+    if ObjectiveTrackerController.hasInCombat() then
+        pendingHideOverlay = true
+        return
+    end
+    pendingHideOverlay = false
+    questOverlay:Hide()
 end
 
 function ObjectiveTrackerController.placeQuestOverlay(line)
@@ -641,6 +724,7 @@ function ObjectiveTrackerController.placeQuestOverlay(line)
     local viewTop, viewBottom = scrollFrame:GetTop(), scrollFrame:GetBottom()
     if not (left and right and top and bottom and viewTop and viewBottom) then return false end
     if line.badgeBtn and line.badgeBtn:IsShown() then left = left + 15 end
+    if line.partyBtn and line.partyBtn:IsShown() then right = right - ((line.partyBtn:GetWidth() or 34) + 4) end
 
     if line.GetHitRectInsets then
         local _, insetRight = line:GetHitRectInsets()
@@ -664,17 +748,21 @@ function ObjectiveTrackerController.ensureQuestOverlay()
     overlay:SetAttribute("useOnKeyDown", false)
     overlay:RegisterForDrag("LeftButton")
     overlay:SetScript("OnDragStart", function(self)
+        if pendingHideOverlay or ObjectiveTrackerController.hasInCombat() then return end
         ObjectiveTrackerController.startTrackerDrag()
 
         self:SetScript("OnUpdate", function(me)
-            if ObjectiveTrackerController.hasInCombat() then return end
+            if pendingHideOverlay or ObjectiveTrackerController.hasInCombat() then
+                me:SetScript("OnUpdate", nil)
+                return
+            end
             if me.line then ObjectiveTrackerController.placeQuestOverlay(me.line) end
         end)
     end)
     overlay:SetScript("OnDragStop", function(self)
         self:SetScript("OnUpdate", nil)
         ObjectiveTrackerController.stopTrackerDrag()
-        if self.line and not ObjectiveTrackerController.hasInCombat() then
+        if self.line and not pendingHideOverlay and not ObjectiveTrackerController.hasInCombat() then
             ObjectiveTrackerController.placeQuestOverlay(self.line)
         end
     end)
@@ -689,6 +777,7 @@ function ObjectiveTrackerController.ensureQuestOverlay()
     end)
 
     overlay:SetScript("PostClick", function(self, button)
+        if pendingHideOverlay then return end
         if button == "LeftButton" and IsControlKeyDown and IsControlKeyDown()
             and not (IsShiftKeyDown and IsShiftKeyDown()) and not (IsAltKeyDown and IsAltKeyDown()) then
             return
@@ -697,6 +786,9 @@ function ObjectiveTrackerController.ensureQuestOverlay()
         local handler = line and line:GetScript("OnClick")
         if handler then handler(line, button) end
     end)
+    overlay:SetScript("OnEnter", function()
+        if startHoverWatch then startHoverWatch() end
+    end)
     overlay:SetScript("OnLeave", function(self)
         local line = self.line
         if line and line.hl then line.hl:Hide() end
@@ -704,17 +796,6 @@ function ObjectiveTrackerController.ensureQuestOverlay()
         ObjectiveTrackerController.hideQuestOverlay()
     end)
     questOverlay = overlay
-
-    local combatWatch = CreateFrame("Frame")
-    pcall(combatWatch.RegisterEvent, combatWatch, "PLAYER_REGEN_DISABLED")
-    combatWatch:SetScript("OnEvent", function()
-
-        if questOverlay and not InCombatLockdown() then
-            questOverlay:SetScript("OnUpdate", nil)
-            questOverlay:Hide()
-            questOverlay.line = nil
-        end
-    end)
     return overlay
 end
 
@@ -743,6 +824,7 @@ function ObjectiveTrackerController.showQuestOverlay(line)
     overlay:SetAttribute("ctrl-type1", "click")
     overlay:SetAttribute("ctrl-clickbutton1", target)
     overlay.line = line
+    pendingHideOverlay = false
     overlay:Show()
 end
 
@@ -1023,6 +1105,11 @@ function ObjectiveTrackerController.persistTrackerPosition()
             x = coordX,
             y = coordY,
         }
+        if ObjectiveTrackerController.hasInCombat() then
+            pendingPersistTrackerPos = true
+            return
+        end
+        pendingPersistTrackerPos = false
         trackerFrame:ClearAllPoints()
         trackerFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", coordX, coordY)
     else
@@ -1098,14 +1185,25 @@ function ObjectiveTrackerController.startTrackerDrag()
 
     if savedDB.trackerLocked and not (IsControlKeyDown and IsControlKeyDown()) then return end
     if savedDB.requireCtrl and not (IsControlKeyDown and IsControlKeyDown()) then return end
-    if ObjectiveTrackerController.hasInCombat() and trackerFrame:IsProtected() then return end
+    if ObjectiveTrackerController.hasInCombat() then return end
+    if pendingStopTrackerDrag then
+        pendingStopTrackerDrag = false
+        trackerFrame:StopMovingOrSizing()
+    end
     trackerFrame.isDragging = true
+    if startHoverWatch then startHoverWatch() end
     trackerFrame:StartMoving()
 end
 
 function ObjectiveTrackerController.stopTrackerDrag()
     if not trackerFrame or not trackerFrame.isDragging then return end
     trackerFrame.isDragging = false
+    if ObjectiveTrackerController.hasInCombat() then
+        pendingStopTrackerDrag = true
+        pendingPersistTrackerPos = true
+        return
+    end
+    pendingStopTrackerDrag = false
     trackerFrame:StopMovingOrSizing()
     ObjectiveTrackerController.persistTrackerPosition()
 end
@@ -1323,10 +1421,56 @@ function ObjectiveTrackerController.isQuestNew(questID)
     return set and questID and set[questID] or false
 end
 
+function ObjectiveTrackerController.populateRowTooltip(line)
+    if not (line and line.questData and GameTooltip) then return end
+    local priorityQueue = line.questData
+    local cxVal = line:GetCenter() or 0
+    local swVal = (UIParent and UIParent:GetWidth()) or 1920
+    GameTooltip:SetOwner(line, cxVal < (swVal * 0.5) and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+    local diffHex = ObjectiveTrackerController.resolveDifficultyHex(priorityQueue.level, priorityQueue.questID)
+    GameTooltip:SetText(string.format("%s[%d%s] %s|r", diffHex, priorityQueue.level or 1, priorityQueue.tagSuffix or "", priorityQueue.title or ""), 1, 1, 1)
+    if priorityQueue.zoneName then
+        GameTooltip:AddLine(priorityQueue.zoneName, STYLE.accent[1], STYLE.accent[2], STYLE.accent[3])
+    end
+
+    local summary, story = ObjectiveTrackerController.questLogTexts(priorityQueue)
+    if summary then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(summary, 1, 0.94, 0.78, true)
+    end
+    if story then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(story, STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3], true)
+    end
+    if priorityQueue.objectives and #priorityQueue.objectives > 0 then
+        GameTooltip:AddLine(" ")
+        for _, obj in ipairs(priorityQueue.objectives) do
+            local cHex = ObjectiveTrackerController.resolveObjectiveProgressHex(obj.numFulfilled, obj.numRequired, obj.finished)
+            GameTooltip:AddLine("• " .. cHex .. (obj.text or "") .. "|r", 1, 1, 1, true)
+        end
+    end
+    ObjectiveTrackerController.addRewardTooltipLines(priorityQueue)
+    ObjectiveTrackerController.addPartyTooltipLines(priorityQueue)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_LCLICK"), STYLE.text[1], STYLE.text[2], STYLE.text[3])
+    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_SHIFT"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
+    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_SHARE"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
+    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_RCLICK"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
+    if maxScrollOffset > 0 then
+        GameTooltip:AddLine(ns:L("TRACKER_TT_SCROLL"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
+    end
+    GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
+    GameTooltip:Show()
+    if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
+end
+
 function ObjectiveTrackerController.acquireTrackerRowWidget(index)
     local line = linePool[index]
     if line then
+        line._prevQuestID = line.questData and line.questData.questID or nil
         line.objIndex = nil
+        if line.hl then line.hl:Hide() end
+        if line.partyBtn then line.partyBtn:Hide() end
         line:Show()
         return line
     end
@@ -1367,6 +1511,54 @@ function ObjectiveTrackerController.acquireTrackerRowWidget(index)
     end
     line.text = extractSafeTooltipText
 
+    local partyBtn = CreateFrame("Button", nil, line, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    partyBtn:SetSize(34, 15)
+    partyBtn:SetPoint("TOPRIGHT", line, "TOPRIGHT", -2, 0)
+    partyBtn:SetFrameLevel(line:GetFrameLevel() + 10)
+    partyBtn:RegisterForClicks("LeftButtonUp")
+    if partyBtn.SetBackdrop then
+        partyBtn:SetBackdrop(FLAT_BACKDROP)
+        partyBtn:SetBackdropColor(0.09, 0.19, 0.27, 0.94)
+        partyBtn:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 0.82)
+    end
+    local partyTxt = partyBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    partyTxt:SetPoint("CENTER", 0, 0)
+    partyTxt:SetTextColor(0.80, 0.93, 1.00, 1.0)
+    partyBtn.txt = partyTxt
+    partyBtn:SetScript("OnMouseDown", function(self) self:SetAlpha(0.72) end)
+    partyBtn:SetScript("OnMouseUp", function(self) self:SetAlpha(1) end)
+    partyBtn:SetScript("OnEnter", function(self)
+        if startHoverWatch then startHoverWatch() end
+        if self.SetBackdropColor then
+            self:SetBackdropColor(0.16, 0.30, 0.42, 0.98)
+            self:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1.0)
+        end
+        if GameTooltip then
+            local cxVal = self:GetCenter() or 0
+            local swVal = (UIParent and UIParent:GetWidth()) or 1920
+            GameTooltip:SetOwner(self, cxVal < (swVal * 0.5) and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+            GameTooltip:SetText(ns:L("TRACKER_PARTY_BTN_TIP"), STYLE.accent[1], STYLE.accent[2], STYLE.accent[3])
+            GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
+            GameTooltip:Show()
+            if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
+        end
+    end)
+    partyBtn:SetScript("OnLeave", function(self)
+        self:SetAlpha(1)
+        if self.SetBackdropColor then
+            self:SetBackdropColor(0.09, 0.19, 0.27, 0.94)
+            self:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 0.82)
+        end
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    partyBtn:SetScript("OnHide", function(self)
+        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then
+            GameTooltip:Hide()
+        end
+    end)
+    partyBtn:Hide()
+    line.partyBtn = partyBtn
+
     line:SetScript("OnEnter", function(self)
         self.hl:Show()
         local hovered = self.questData and self.questData.questID
@@ -1374,50 +1566,19 @@ function ObjectiveTrackerController.acquireTrackerRowWidget(index)
             ObjectiveTrackerController.markQuestNew(hovered, false)
             ns:ScheduleTrackerUpdate()
         end
-        if self.questData and GameTooltip then
-            local priorityQueue = self.questData
-            local cxVal = self:GetCenter() or 0
-            local swVal = (UIParent and UIParent:GetWidth()) or 1920
-            GameTooltip:SetOwner(self, cxVal < (swVal * 0.5) and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
-            local diffHex = ObjectiveTrackerController.resolveDifficultyHex(priorityQueue.level, priorityQueue.questID)
-            GameTooltip:SetText(string.format("%s[%d%s] %s|r", diffHex, priorityQueue.level or 1, priorityQueue.tagSuffix or "", priorityQueue.title or ""), 1, 1, 1)
-            if priorityQueue.zoneName then
-                GameTooltip:AddLine(priorityQueue.zoneName, STYLE.accent[1], STYLE.accent[2], STYLE.accent[3])
-            end
-
-            local summary, story = ObjectiveTrackerController.questLogTexts(priorityQueue)
-            if summary then
-                GameTooltip:AddLine(" ")
-                GameTooltip:AddLine(summary, 1, 0.94, 0.78, true)
-            end
-            if story then
-                GameTooltip:AddLine(" ")
-                GameTooltip:AddLine(story, STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3], true)
-            end
-            if priorityQueue.objectives and #priorityQueue.objectives > 0 then
-                GameTooltip:AddLine(" ")
-                for _, obj in ipairs(priorityQueue.objectives) do
-                    local cHex = ObjectiveTrackerController.resolveObjectiveProgressHex(obj.numFulfilled, obj.numRequired, obj.finished)
-                    GameTooltip:AddLine("• " .. cHex .. (obj.text or "") .. "|r", 1, 1, 1, true)
-                end
-            end
-            ObjectiveTrackerController.addRewardTooltipLines(priorityQueue)
-            ObjectiveTrackerController.addPartyTooltipLines(priorityQueue)
-            GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_LCLICK"), STYLE.text[1], STYLE.text[2], STYLE.text[3])
-            GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_SHIFT"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
-            GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_SHARE"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
-            GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_RCLICK"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
-            if maxScrollOffset > 0 then
-                GameTooltip:AddLine(ns:L("TRACKER_TT_SCROLL"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
-            end
-            GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
-            GameTooltip:Show()
-            if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
-        end
+        ObjectiveTrackerController.populateRowTooltip(self)
         ObjectiveTrackerController.showQuestOverlay(self)
     end)
     line:SetScript("OnLeave", function(self) ObjectiveTrackerController.onQuestLineLeave(self) end)
+    line:SetScript("OnHide", function(self)
+        if self.hl then self.hl:Hide() end
+        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then
+            GameTooltip:Hide()
+        end
+        if questOverlay and questOverlay.line == self then
+            ObjectiveTrackerController.hideQuestOverlay()
+        end
+    end)
 
     linePool[index] = line
     return line
@@ -1482,7 +1643,17 @@ end
 
 function ObjectiveTrackerController.dismissUnusedPools(usedLines, usedButtons)
     for indexEntry = usedLines + 1, #linePool do
-        linePool[indexEntry]:Hide()
+        local unusedLine = linePool[indexEntry]
+        if unusedLine then
+            if unusedLine.hl then unusedLine.hl:Hide() end
+            unusedLine.questData = nil
+            unusedLine.objIndex = nil
+            unusedLine._prevQuestID = nil
+            if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(unusedLine) then
+                GameTooltip:Hide()
+            end
+            unusedLine:Hide()
+        end
     end
     if not ObjectiveTrackerController.hasInCombat() then
         for indexEntry = usedButtons + 1, #itemBtnPool do
@@ -1514,6 +1685,21 @@ function ObjectiveTrackerController.buildCornerGrip(parent, isLeft)
         ns.GamePad.StyleResizeGrip(cornerResizeGrip, parent, -2, 2)
     end
     return cornerResizeGrip
+end
+
+function ObjectiveTrackerController.stopTrackerResize()
+    if activeResizeHandle then
+        activeResizeHandle:SetScript("OnUpdate", nil)
+        activeResizeHandle = nil
+    end
+    if not hasResizingTracker then return end
+    hasResizingTracker = false
+    if resizeGripBR and resizeGripBR.SetHighlightState then resizeGripBR:SetHighlightState(false) end
+    if resizeGripBL and resizeGripBL.SetHighlightState then resizeGripBL:SetHighlightState(false) end
+    ObjectiveTrackerController.persistTrackerPosition()
+    if not ObjectiveTrackerController.hasInCombat() then
+        ns:UpdateQuestTracker()
+    end
 end
 
 function ObjectiveTrackerController.attachResizeHandlers(handle, mode)
@@ -1559,9 +1745,11 @@ function ObjectiveTrackerController.attachResizeHandlers(handle, mode)
 
     handle:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" or not trackerFrame or not bodyFrame then return end
-        if ObjectiveTrackerController.hasInCombat() and trackerFrame:IsProtected() then return end
+        if ObjectiveTrackerController.hasInCombat() then return end
 
         hasResizingTracker = true
+        activeResizeHandle = self
+        if startHoverWatch then startHoverWatch() end
         local startX, startY = GetCursorPosition()
         local effScale = trackerFrame:GetEffectiveScale() or 1
         local startW, startH = ObjectiveTrackerController.resolveTrackerDimensions()
@@ -1580,6 +1768,10 @@ function ObjectiveTrackerController.attachResizeHandlers(handle, mode)
         end
 
         self:SetScript("OnUpdate", function()
+            if ObjectiveTrackerController.hasInCombat() then
+                ObjectiveTrackerController.stopTrackerResize()
+                return
+            end
             local posX, posY = GetCursorPosition()
             local dxVal = (posX - startX) / effScale
             local dyVal = (startY - posY) / effScale
@@ -1604,14 +1796,746 @@ function ObjectiveTrackerController.attachResizeHandlers(handle, mode)
     handle:SetScript("OnMouseUp", function(self, button)
         if button ~= "LeftButton" then return end
         self:SetScript("OnUpdate", nil)
-        if hasResizingTracker then
-            hasResizingTracker = false
-            if resizeGripBR and resizeGripBR.SetHighlightState then resizeGripBR:SetHighlightState(false) end
-            if resizeGripBL and resizeGripBL.SetHighlightState then resizeGripBL:SetHighlightState(false) end
-            ObjectiveTrackerController.persistTrackerPosition()
-            ns:UpdateQuestTracker()
-        end
+        if activeResizeHandle == self then activeResizeHandle = nil end
+        ObjectiveTrackerController.stopTrackerResize()
     end)
+end
+
+do
+    local RADAR_RADIUS = 300
+    local RADAR_MAX_LINES = 3
+    local MOVE_DIST_SQ = 25 * 25
+    local MOVE_MIN_SQ = 2 * 2
+    local MOVE_INTERVAL = 2.0
+    local FLIGHT_MIN_YARDS = 400
+    local DIST_HEX = "|cff8fa6b8"
+
+    local function isSecret(v)
+        return type(issecretvalue) == "function" and issecretvalue(v) and true or false
+    end
+
+    function ObjectiveTrackerController.formatDistance(yards)
+        local qop = ns.QuestObjectivePins
+        if qop and type(qop.FormatDistance) == "function" then
+            return qop.FormatDistance(yards)
+        end
+        if type(yards) ~= "number" or isSecret(yards) or yards ~= yards then return nil end
+        if yards < 0 or yards >= 1000000 then return nil end
+        if yards < 1000 then return string.format("%dm", math.floor(yards + 0.5)) end
+        return string.format("%.1fkm", yards / 1000)
+    end
+
+    local function buildQuestLink(questData)
+        if not questData then return "" end
+        local link
+        if type(GetQuestLink) == "function" and questData.questID then
+            local ok, s = pcall(GetQuestLink, questData.questID)
+            if ok and type(s) == "string" and s ~= "" and not isSecret(s) then link = s end
+        end
+        if not link and questData.logIndex and type(GetQuestLink) == "function" then
+            local ok, s = pcall(GetQuestLink, questData.logIndex)
+            if ok and type(s) == "string" and s ~= "" and not isSecret(s) then link = s end
+        end
+        if not link then
+            link = string.format("[%d%s] %s", questData.level or 1, questData.tagSuffix or "", questData.title or "")
+        end
+        return link
+    end
+
+    function ObjectiveTrackerController.openGroupFinderForQuest(questData)
+        if not questData or not questData.questID then return false end
+        local link = buildQuestLink(questData)
+        local api = _G.BayzUI_GroupFinderAPI
+        if type(api) == "table" and type(api.OpenForQuest) == "function" then
+            local ok, handled = pcall(api.OpenForQuest, questData.questID, questData.title or "", link)
+            if ok and handled ~= false then return true end
+        end
+        local takeLink = _G.BayzUI_GroupFinderTakeLink
+        if type(takeLink) == "function" then
+            local ok, used = pcall(takeLink, link)
+            if ok and used == true then return true end
+        end
+        ns:PrintMsg(ns:L("TRACKER_GROUPFINDER_MISSING"))
+        return false
+    end
+
+    local function setDirectWaypoint(mapID, x, y, labelText, spawn)
+        if spawn and ns.MarkClick and type(ns.MarkClick.point) == "function" then
+            pcall(ns.MarkClick.point, spawn, labelText or "")
+            if ns.SetWaypointArrowLabel then ns.SetWaypointArrowLabel(labelText or "") end
+            return true
+        end
+        if spawn and ns.ApplyWaypointForSpawn then
+            pcall(ns.ApplyWaypointForSpawn, spawn, labelText or "")
+            if ns.SetWaypointArrowLabel then ns.SetWaypointArrowLabel(labelText or "") end
+            return true
+        end
+        if mapID and x and y and C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
+            local ok = pcall(function()
+                if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(mapID) then return end
+                local pt = UiMapPoint.CreateFromCoordinates(mapID, x, y)
+                if pt then
+                    C_Map.SetUserWaypoint(pt)
+                    if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+                        C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+                    end
+                    if ns.SetWaypointArrowLabel then ns.SetWaypointArrowLabel(labelText or "") end
+                end
+            end)
+            return ok and true or false
+        end
+        return false
+    end
+
+    function ObjectiveTrackerController.resolveQuestTarget(questData)
+        if not questData or not questData.questID then return nil, nil end
+        local cached = trackerExtras.distCache[questData.questID]
+        if cached and cached.target then
+            return cached.dist, cached.target
+        end
+        local qop = ns.QuestObjectivePins
+        if qop and type(qop.GetQuestDistance) == "function" then
+            local dist, target = qop.GetQuestDistance(questData.questID, questData.isComplete == 1)
+            trackerExtras.distCache[questData.questID] = {
+                dist = dist,
+                tag = dist and ObjectiveTrackerController.formatDistance(dist) or nil,
+                target = target,
+            }
+            return dist, target
+        end
+        return nil, nil
+    end
+
+    function ObjectiveTrackerController.guideToRadarItem(item)
+        if type(item) ~= "table" then return false end
+        local label = item.label or item.title or ""
+        if item.kind ~= "available" and item.questID then
+            local qop = ns.QuestObjectivePins
+            if qop and type(qop.guideTo) == "function" then
+                local ok, guided = pcall(qop.guideTo, item.questID)
+                if ok and guided then return true end
+            end
+        end
+        return setDirectWaypoint(item.mapID, item.x, item.y, label, item.spawn)
+    end
+
+    function ObjectiveTrackerController.showQuestOnMap(questData)
+        if not questData or not questData.questID then return false end
+        if ObjectiveTrackerController.hasInCombat() then
+            ns:PrintMsg(ns:L("PROGRESS_LOCATION_COMBAT"))
+            return false
+        end
+        local _, target = ObjectiveTrackerController.resolveQuestTarget(questData)
+        local mapID = target and target.mapID
+        if not mapID and type(GetQuestUiMapID) == "function" then
+            local okM, m = pcall(GetQuestUiMapID, questData.questID)
+            if okM and type(m) == "number" and not isSecret(m) and m > 0 then mapID = m end
+        end
+        if not mapID and C_Map and C_Map.GetBestMapForUnit then
+            local okM, m = pcall(C_Map.GetBestMapForUnit, "player")
+            if okM and type(m) == "number" and not isSecret(m) and m > 0 then mapID = m end
+        end
+        if C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+            pcall(C_QuestLog.SetSelectedQuest, questData.questID)
+        end
+        if type(OpenWorldMap) == "function" then
+            pcall(OpenWorldMap, mapID)
+            return true
+        end
+        local wmf = _G.WorldMapFrame
+        if wmf then
+            if not wmf:IsShown() then
+                if type(ShowUIPanel) == "function" then
+                    pcall(ShowUIPanel, wmf)
+                elseif type(ToggleWorldMap) == "function" then
+                    pcall(ToggleWorldMap)
+                else
+                    pcall(wmf.Show, wmf)
+                end
+            end
+            if mapID and type(wmf.SetMapID) == "function" then
+                pcall(wmf.SetMapID, wmf, mapID)
+            end
+            return true
+        end
+        return false
+    end
+
+    function ObjectiveTrackerController.abandonQuestSafe(questData)
+        if not questData or not questData.questID then return false end
+        local qID = questData.questID
+        local logIdx = questData.logIndex
+        if (not logIdx or logIdx <= 0) and C_QuestLog and type(C_QuestLog.GetLogIndexForQuestID) == "function" then
+            local okIdx, idx = pcall(C_QuestLog.GetLogIndexForQuestID, qID)
+            if okIdx and type(idx) == "number" and not isSecret(idx) and idx > 0 then logIdx = idx end
+        end
+        if C_QuestLog and type(C_QuestLog.CanAbandonQuest) == "function" then
+            local okCan, can = pcall(C_QuestLog.CanAbandonQuest, qID)
+            if okCan and can == false then return false end
+        end
+        if C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+            pcall(C_QuestLog.SetSelectedQuest, qID)
+        end
+        if logIdx and type(SelectQuestLogEntry) == "function" then
+            pcall(SelectQuestLogEntry, logIdx)
+        end
+        if C_QuestLog and type(C_QuestLog.SetAbandonQuest) == "function" then
+            pcall(C_QuestLog.SetAbandonQuest)
+        elseif type(SetAbandonQuest) == "function" then
+            pcall(SetAbandonQuest)
+        end
+        local questName = questData.title or ("#" .. tostring(qID))
+        if C_QuestLog and type(C_QuestLog.GetAbandonQuestName) == "function" then
+            local okN, n = pcall(C_QuestLog.GetAbandonQuestName)
+            if okN and type(n) == "string" and n ~= "" and not isSecret(n) then questName = n end
+        elseif type(GetAbandonQuestName) == "function" then
+            local okN, n = pcall(GetAbandonQuestName)
+            if okN and type(n) == "string" and n ~= "" and not isSecret(n) then questName = n end
+        end
+        local items
+        if type(GetAbandonQuestItems) == "function" then
+            local okI, it = pcall(GetAbandonQuestItems)
+            if okI and type(it) == "string" and it ~= "" and not isSecret(it) then items = it end
+        end
+        if type(StaticPopup_Show) == "function" then
+            if items then
+                pcall(StaticPopup_Show, "ABANDON_QUEST_WITH_ITEMS", questName, items)
+            else
+                pcall(StaticPopup_Show, "ABANDON_QUEST", questName)
+            end
+            return true
+        end
+        return false
+    end
+
+    local function smartFlightRunner(questData, dist, target, pMapID)
+        if not target or not (target.mapID and target.x and target.y) then return nil end
+        local flightAPI = _G.BayzUI_FlightMapAPI
+        local mapAPI = _G.BayzUIMapFinderAPI
+        local hasFlight = type(flightAPI) == "table" and type(flightAPI.PlanTrip) == "function"
+        local hasSmart = type(mapAPI) == "table" and type(mapAPI.PlanSmartRoute) == "function"
+        if not (hasFlight or hasSmart) then return nil end
+        local distant = (target.sameContinent == false)
+            or (type(dist) == "number" and dist >= FLIGHT_MIN_YARDS)
+            or (dist == nil and pMapID ~= nil and target.mapID ~= pMapID)
+        if not distant then return nil end
+        return function()
+            if hasFlight then
+                pcall(flightAPI.PlanTrip, target.mapID, target.x, target.y, questData.title or "")
+            elseif hasSmart then
+                pcall(mapAPI.PlanSmartRoute, target.mapID, target.x, target.y, questData.title or "")
+            end
+        end
+    end
+
+    function ObjectiveTrackerController.hideContextMenu()
+        local menu = trackerExtras.contextMenu
+        if menu and menu:IsShown() then
+            menu:Hide()
+        end
+        if trackerExtras.menuDismiss then
+            trackerExtras.menuDismiss:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+        end
+    end
+
+    function ObjectiveTrackerController.getContextMenu()
+        return trackerExtras.contextMenu
+    end
+
+    local function ensureContextMenu()
+        if trackerExtras.contextMenu then return trackerExtras.contextMenu end
+        local menu = CreateFrame("Frame", "BayzUIQuest_ContextMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        menu:SetFrameStrata("FULLSCREEN_DIALOG")
+        menu:SetFrameLevel(300)
+        menu:SetClampedToScreen(true)
+        menu:EnableMouse(true)
+        local look = rawget(_G, "BayzUILook")
+        if look and look.Panel then
+            menu.lookPanel = look.Panel(menu, "window")
+            if look.WindowRim then
+                menu.lookRim = look.WindowRim(menu, STYLE.accent)
+            end
+        elseif menu.SetBackdrop then
+            menu:SetBackdrop(FLAT_BACKDROP)
+            menu:SetBackdropColor(STYLE.bgMain[1], STYLE.bgMain[2], STYLE.bgMain[3], 0.97)
+            menu:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 1.0)
+        end
+        local topAccent = menu:CreateTexture(nil, "OVERLAY")
+        topAccent:SetHeight(2)
+        topAccent:SetPoint("TOPLEFT", menu, "TOPLEFT", 1, -1)
+        topAccent:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -1, -1)
+        ObjectiveTrackerController.assignSolidColor(topAccent, STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 0.95)
+        menu.topAccent = topAccent
+
+        local titleTxt = menu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        titleTxt:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, -8)
+        titleTxt:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -10, -8)
+        titleTxt:SetJustifyH("LEFT")
+        if look and look.Text then look.Text(titleTxt, "outline") end
+        titleTxt:SetWordWrap(false)
+        titleTxt:SetTextColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1.0)
+        menu.titleTxt = titleTxt
+
+        local headSep = menu:CreateTexture(nil, "ARTWORK")
+        headSep:SetHeight(1)
+        headSep:SetPoint("TOPLEFT", menu, "TOPLEFT", 6, -24)
+        headSep:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -6, -24)
+        ObjectiveTrackerController.assignSolidColor(headSep, STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.75)
+
+        local dangerSep = menu:CreateTexture(nil, "ARTWORK")
+        dangerSep:SetHeight(1)
+        ObjectiveTrackerController.assignSolidColor(dangerSep, 0.55, 0.22, 0.22, 0.65)
+        dangerSep:Hide()
+        menu.dangerSep = dangerSep
+
+        menu.buttons = {}
+        menu:SetScript("OnHide", function()
+            if trackerExtras.menuDismiss then
+                trackerExtras.menuDismiss:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+            end
+        end)
+        if type(UISpecialFrames) == "table" then
+            UISpecialFrames[#UISpecialFrames + 1] = "BayzUIQuest_ContextMenu"
+        end
+        menu:Hide()
+        trackerExtras.contextMenu = menu
+
+        local dismiss = CreateFrame("Frame")
+        dismiss:SetScript("OnEvent", function()
+            local m = trackerExtras.contextMenu
+            if m and m:IsShown() and not (m.IsMouseOver and m:IsMouseOver()) then
+                ObjectiveTrackerController.hideContextMenu()
+            end
+        end)
+        trackerExtras.menuDismiss = dismiss
+        return menu
+    end
+
+    local function acquireMenuButton(menu, index)
+        local btn = menu.buttons[index]
+        if btn then return btn end
+        btn = CreateFrame("Button", nil, menu)
+        btn:SetHeight(22)
+        btn:EnableMouse(true)
+        btn:RegisterForClicks("LeftButtonUp")
+        local bg = btn:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(btn)
+        ObjectiveTrackerController.assignSolidColor(bg, 0, 0, 0, 0)
+        btn.bg = bg
+        local txt = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        txt:SetPoint("LEFT", btn, "LEFT", 10, 0)
+        txt:SetPoint("RIGHT", btn, "RIGHT", -10, 0)
+        txt:SetJustifyH("LEFT")
+        txt:SetWordWrap(false)
+        btn.txt = txt
+        btn:SetScript("OnEnter", function(self)
+            if self.disabled then return end
+            if self.danger then
+                ObjectiveTrackerController.assignSolidColor(self.bg, 0.44, 0.12, 0.13, 0.92)
+                self.txt:SetTextColor(1.0, 0.94, 0.94, 1.0)
+            else
+                ObjectiveTrackerController.assignSolidColor(self.bg, 0.16, 0.24, 0.34, 0.92)
+                self.txt:SetTextColor(1.0, 1.0, 1.0, 1.0)
+            end
+        end)
+        btn:SetScript("OnLeave", function(self)
+            self:SetAlpha(1)
+            ObjectiveTrackerController.assignSolidColor(self.bg, 0, 0, 0, 0)
+            if self.disabled then
+                self.txt:SetTextColor(0.45, 0.50, 0.54, 1.0)
+            elseif self.danger then
+                self.txt:SetTextColor(0.95, 0.42, 0.40, 1.0)
+            else
+                self.txt:SetTextColor(STYLE.text[1], STYLE.text[2], STYLE.text[3], 1.0)
+            end
+        end)
+        btn:SetScript("OnMouseDown", function(self)
+            if not self.disabled then self:SetAlpha(0.75) end
+        end)
+        btn:SetScript("OnMouseUp", function(self)
+            self:SetAlpha(1)
+        end)
+        menu.buttons[index] = btn
+        return btn
+    end
+
+    function ObjectiveTrackerController.openQuestContextMenu(questData, anchorFrame)
+        if not questData or not questData.questID then return nil end
+        if GameTooltip then GameTooltip:Hide() end
+        ObjectiveTrackerController.hideQuestOverlay()
+
+        local menu = ensureContextMenu()
+        menu.questData = questData
+        menu.titleTxt:SetText(string.format("[%d%s] %s", questData.level or 1, questData.tagSuffix or "", questData.title or ""))
+
+        local qop = ns.QuestObjectivePins
+        local pCont, pWx, pWy, pMapID
+        if qop and type(qop.GetPlayerPos) == "function" then
+            pCont, pWx, pWy, pMapID = qop.GetPlayerPos()
+        end
+        local dist, target = ObjectiveTrackerController.resolveQuestTarget(questData)
+        local flightRun = smartFlightRunner(questData, dist, target, pMapID)
+
+        local canAbandon = true
+        if C_QuestLog and type(C_QuestLog.CanAbandonQuest) == "function" then
+            local okCan, can = pcall(C_QuestLog.CanAbandonQuest, questData.questID)
+            if okCan and can == false then canAbandon = false end
+        end
+
+        local items = {}
+        items[#items + 1] = {
+            key = "waypoint",
+            label = ns:L("TRACKER_MENU_WAYPOINT"),
+            run = function()
+                if qop and type(qop.guideTo) == "function" then
+                    local ok, guided = pcall(qop.guideTo, questData.questID)
+                    if ok and guided then return end
+                end
+                if target then
+                    setDirectWaypoint(target.mapID, target.x, target.y, questData.title or "", target.spawn)
+                end
+            end,
+        }
+        if flightRun then
+            items[#items + 1] = {
+                key = "flight",
+                label = ns:L("TRACKER_MENU_FLIGHT"),
+                run = flightRun,
+            }
+        end
+        items[#items + 1] = {
+            key = "share",
+            label = ns:L("TRACKER_MENU_SHARE"),
+            run = function()
+                if ns.QuestShare and type(ns.QuestShare.Share) == "function" then
+                    ns.QuestShare.Share(questData.questID, questData.logIndex, false)
+                    return
+                end
+                if C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+                    pcall(C_QuestLog.SetSelectedQuest, questData.questID)
+                end
+                if type(QuestLogPushQuest) == "function" then
+                    pcall(QuestLogPushQuest, questData.logIndex)
+                end
+            end,
+        }
+        items[#items + 1] = {
+            key = "map",
+            label = ns:L("TRACKER_MENU_MAP"),
+            run = function()
+                ObjectiveTrackerController.showQuestOnMap(questData)
+            end,
+        }
+        if ns.Progress and type(ns.Progress.Open) == "function" then
+            items[#items + 1] = {
+                key = "chain",
+                label = ns:L("TRACKER_MENU_CHAIN"),
+                run = function()
+                    pcall(ns.Progress.Open, "chain", questData.questID)
+                end,
+            }
+        end
+        items[#items + 1] = {
+            key = "abandon",
+            label = ns:L("TRACKER_MENU_ABANDON"),
+            danger = true,
+            disabled = not canAbandon,
+            run = function()
+                ObjectiveTrackerController.abandonQuestSafe(questData)
+            end,
+        }
+
+        local y = -28
+        local maxW = math.max(158, (menu.titleTxt:GetStringWidth() or 120) + 22)
+        menu.dangerSep:Hide()
+        for i, spec in ipairs(items) do
+            if spec.danger then
+                menu.dangerSep:ClearAllPoints()
+                menu.dangerSep:SetPoint("TOPLEFT", menu, "TOPLEFT", 6, y - 2)
+                menu.dangerSep:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -6, y - 2)
+                menu.dangerSep:Show()
+                y = y - 6
+            end
+            local btn = acquireMenuButton(menu, i)
+            btn.key = spec.key
+            btn.danger = spec.danger and true or false
+            btn.disabled = spec.disabled and true or false
+            btn.txt:SetText(spec.label)
+            ObjectiveTrackerController.assignSolidColor(btn.bg, 0, 0, 0, 0)
+            if btn.disabled then
+                btn.txt:SetTextColor(0.45, 0.50, 0.54, 1.0)
+            elseif btn.danger then
+                btn.txt:SetTextColor(0.95, 0.42, 0.40, 1.0)
+            else
+                btn.txt:SetTextColor(STYLE.text[1], STYLE.text[2], STYLE.text[3], 1.0)
+            end
+            local w = (btn.txt:GetStringWidth() or 110) + 24
+            if w > maxW then maxW = w end
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", menu, "TOPLEFT", 2, y)
+            btn:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -2, y)
+            btn:SetScript("OnClick", function()
+                if spec.disabled then return end
+                ObjectiveTrackerController.hideContextMenu()
+                if spec.run then spec.run() end
+            end)
+            btn:Show()
+            y = y - 22
+        end
+        for i = #items + 1, #menu.buttons do
+            menu.buttons[i]:Hide()
+        end
+        menu.itemCount = #items
+        local menuW = math.min(240, math.floor(maxW + 0.5))
+        local menuH = math.abs(y) + 6
+        menu:SetSize(menuW, menuH)
+
+        menu:ClearAllPoints()
+        local placed = false
+        if type(GetCursorPosition) == "function" then
+            local okCur, cx, cy = pcall(GetCursorPosition)
+            if okCur and type(cx) == "number" and type(cy) == "number" then
+                local eff = (UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1
+                if eff <= 0 then eff = 1 end
+                local x, yPos = cx / eff + 6, cy / eff - 6
+                local uiW = (UIParent and UIParent:GetWidth()) or 1920
+                if x + menuW > uiW - 8 then x = (cx / eff) - menuW - 6 end
+                if yPos - menuH < 8 then yPos = menuH + 8 end
+                menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, yPos)
+                placed = true
+            end
+        end
+        if not placed then
+            if anchorFrame then
+                menu:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", 4, -2)
+            else
+                menu:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+            end
+        end
+        menu:Show()
+        if trackerExtras.menuDismiss then
+            pcall(trackerExtras.menuDismiss.RegisterEvent, trackerExtras.menuDismiss, "GLOBAL_MOUSE_DOWN")
+        end
+        return menu
+    end
+
+    function ObjectiveTrackerController.getQuestDistance(questID)
+        local entry = questID and trackerExtras.distCache[questID]
+        return entry and entry.dist or nil, entry and entry.tag or nil, entry and entry.target or nil
+    end
+
+    function ObjectiveTrackerController.getRadarItems()
+        return trackerExtras.radarItems
+    end
+
+    function ObjectiveTrackerController.refreshProximityData(zoneOrder, zones, force)
+        local savedDB = ns:InitializeDatabase()
+        local wantSort = savedDB.trackerSortByDistance == true
+        local wantRadar = savedDB.trackerShowRadar ~= false
+        if not (wantSort or wantRadar) then
+            trackerExtras.radarItems = {}
+            trackerExtras.distDirty = false
+            return false
+        end
+        local qop = ns.QuestObjectivePins
+        if not (qop and type(qop.GetPlayerPos) == "function" and type(qop.GetQuestDistance) == "function") then
+            trackerExtras.distDirty = false
+            return false
+        end
+
+        local pCont, pWx, pWy, pMapID, pMx, pMy = qop.GetPlayerPos()
+        local now = (type(GetTime) == "function" and GetTime()) or 0
+        if not force and not trackerExtras.distDirty and pCont and trackerExtras.lastDistCont == pCont and trackerExtras.lastDistMap == pMapID then
+            local dx = (pWx or 0) - (trackerExtras.lastDistX or 0)
+            local dy = (pWy or 0) - (trackerExtras.lastDistY or 0)
+            local movedSq = dx * dx + dy * dy
+            if movedSq < MOVE_DIST_SQ and ((now - trackerExtras.lastDistAt) < MOVE_INTERVAL or movedSq < MOVE_MIN_SQ) then
+                return false
+            end
+        end
+
+        trackerExtras.lastDistCont = pCont
+        trackerExtras.lastDistX = pWx
+        trackerExtras.lastDistY = pWy
+        trackerExtras.lastDistMap = pMapID
+        trackerExtras.lastDistAt = now
+        trackerExtras.distDirty = false
+
+        local prevSig = {}
+        for qID, rec in pairs(trackerExtras.distCache) do
+            prevSig[qID] = rec.tag or ""
+        end
+        local newCache = {}
+        local radarList = {}
+        local seenRadar = {}
+        local changed = false
+
+        for _, zName in ipairs(zoneOrder or {}) do
+            for _, q in ipairs((zones and zones[zName]) or {}) do
+                local dist, target = qop.GetQuestDistance(q.questID, q.isComplete == 1, pCont, pWx, pWy, pMapID, pMx, pMy)
+                local tag = dist and ObjectiveTrackerController.formatDistance(dist) or nil
+                newCache[q.questID] = { dist = dist, tag = tag, target = target }
+                if (prevSig[q.questID] or "") ~= (tag or "") then changed = true end
+                if wantRadar and dist and dist <= RADAR_RADIUS then
+                    local kind = (q.isComplete == 1) and "turnin" or "objective"
+                    local rKey = kind .. ":" .. tostring(q.questID)
+                    if not seenRadar[rKey] then
+                        seenRadar[rKey] = true
+                        radarList[#radarList + 1] = {
+                            kind = kind,
+                            priority = (kind == "turnin") and 1 or 3,
+                            questID = q.questID,
+                            title = q.title or ("#" .. tostring(q.questID)),
+                            label = (target and target.label and (q.title .. " - " .. target.label)) or q.title,
+                            dist = dist,
+                            tag = tag,
+                            mapID = (target and target.mapID) or pMapID,
+                            x = target and target.x,
+                            y = target and target.y,
+                            spawn = target and target.spawn,
+                        }
+                    end
+                end
+            end
+        end
+
+        if wantRadar and pCont and pWx and pWy then
+            local qlp = ns.QuestLogPins
+            if qlp and type(qlp.GetNearbyAvailableQuests) == "function" then
+                local okAvail, avail = pcall(qlp.GetNearbyAvailableQuests, RADAR_RADIUS, 12, pCont, pWx, pWy, pMapID)
+                if okAvail and type(avail) == "table" then
+                    for _, item in ipairs(avail) do
+                        local rKey = "available:" .. tostring(item.questID)
+                        if not seenRadar[rKey] then
+                            seenRadar[rKey] = true
+                            local lbl = (item.giverName and (item.giverName .. " - " .. (item.title or ""))) or item.title or ""
+                            radarList[#radarList + 1] = {
+                                kind = "available",
+                                priority = 2,
+                                questID = item.questID,
+                                title = item.title or ("#" .. tostring(item.questID)),
+                                giverName = item.giverName,
+                                label = lbl,
+                                dist = item.dist,
+                                tag = ObjectiveTrackerController.formatDistance(item.dist),
+                                mapID = item.mapID or pMapID,
+                                x = item.mx,
+                                y = item.my,
+                                spawn = item.spawn,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+
+        table.sort(radarList, function(a, b)
+            if a.dist ~= b.dist then return a.dist < b.dist end
+            if a.priority ~= b.priority then return a.priority < b.priority end
+            return (a.questID or 0) < (b.questID or 0)
+        end)
+
+        local oldRadar = trackerExtras.radarItems
+        if #oldRadar ~= #radarList then
+            changed = true
+        else
+            for i = 1, math.min(RADAR_MAX_LINES, #radarList) do
+                local o, n = oldRadar[i], radarList[i]
+                if not o or o.questID ~= n.questID or o.kind ~= n.kind or o.tag ~= n.tag then
+                    changed = true
+                    break
+                end
+            end
+        end
+
+        trackerExtras.distCache = newCache
+        trackerExtras.radarItems = radarList
+        return changed
+    end
+
+    function ObjectiveTrackerController.checkMovementRefresh(force)
+        if not (trackerFrame and trackerFrame:IsShown()) then return false end
+        local savedDB = ns:InitializeDatabase()
+        if savedDB.enableTracker == false or savedDB.trackerExpanded == false then return false end
+        if savedDB.trackerSortByDistance ~= true and savedDB.trackerShowRadar == false then return false end
+        local qop = ns.QuestObjectivePins
+        if not (qop and type(qop.GetPlayerPos) == "function") then return false end
+        local pCont, pWx, pWy, pMapID = qop.GetPlayerPos()
+        if not pCont and not pMapID then return false end
+        local now = (type(GetTime) == "function" and GetTime()) or 0
+        if not force and pCont and trackerExtras.lastDistCont == pCont and trackerExtras.lastDistMap == pMapID then
+            local dx = (pWx or 0) - (trackerExtras.lastDistX or 0)
+            local dy = (pWy or 0) - (trackerExtras.lastDistY or 0)
+            local movedSq = dx * dx + dy * dy
+            if movedSq < MOVE_DIST_SQ and ((now - trackerExtras.lastDistAt) < MOVE_INTERVAL or movedSq < MOVE_MIN_SQ) then
+                return false
+            end
+        end
+        local zoneOrder, zones = ObjectiveTrackerController.gatherWatchedQuestRecords()
+        if ObjectiveTrackerController.refreshProximityData(zoneOrder, zones, true) then
+            ns:ScheduleTrackerUpdate()
+            return true
+        end
+        return false
+    end
+
+    function ObjectiveTrackerController.stopMoveWatch()
+        trackerExtras.isMoving = false
+        trackerExtras.moveElapsed = 0
+        if trackerExtras.moveWatch and trackerExtras.moveWatch:IsShown() then
+            trackerExtras.moveWatch:Hide()
+        end
+    end
+
+    function ObjectiveTrackerController.startMoveWatch()
+        local savedDB = ns:InitializeDatabase()
+        if savedDB.enableTracker == false or savedDB.trackerExpanded == false then return end
+        if savedDB.trackerSortByDistance ~= true and savedDB.trackerShowRadar == false then return end
+        if not (trackerFrame and trackerFrame:IsShown()) then return end
+        trackerExtras.isMoving = true
+        trackerExtras.moveElapsed = 0
+        if not trackerExtras.moveWatch then
+            local mw = CreateFrame("Frame")
+            mw:Hide()
+            mw:SetScript("OnUpdate", function(self, elapsed)
+                trackerExtras.moveElapsed = trackerExtras.moveElapsed + (elapsed or 0)
+                if trackerExtras.moveElapsed < 0.5 then return end
+                trackerExtras.moveElapsed = 0
+                local db = ns:InitializeDatabase()
+                if not trackerExtras.isMoving or not (trackerFrame and trackerFrame:IsShown())
+                    or db.enableTracker == false or db.trackerExpanded == false
+                    or (db.trackerSortByDistance ~= true and db.trackerShowRadar == false) then
+                    ObjectiveTrackerController.stopMoveWatch()
+                    return
+                end
+                if type(GetUnitSpeed) == "function" then
+                    local okSpd, spd = pcall(GetUnitSpeed, "player")
+                    if okSpd and type(spd) == "number" and not isSecret(spd) and spd <= 0 then
+                        ObjectiveTrackerController.stopMoveWatch()
+                        return
+                    end
+                end
+                ObjectiveTrackerController.checkMovementRefresh(false)
+            end)
+            trackerExtras.moveWatch = mw
+        end
+        if not trackerExtras.moveWatch:IsShown() then
+            trackerExtras.moveWatch:Show()
+        end
+    end
+
+    function ObjectiveTrackerController.isMoveWatchActive()
+        return trackerExtras.moveWatch and trackerExtras.moveWatch:IsShown() and true or false
+    end
+
+    function ObjectiveTrackerController.markProximityDirty()
+        trackerExtras.distDirty = true
+    end
+
+    function ObjectiveTrackerController.distanceTagColor(tag)
+        if not tag or tag == "" then return "" end
+        return " " .. DIST_HEX .. tag .. "|r"
+    end
 end
 
 function ObjectiveTrackerController.applyMouseFollowsLook(solid)
@@ -1659,7 +2583,19 @@ function ObjectiveTrackerController.prepareTrackerFrame()
     trackerFrame:EnableMouseWheel(true)
     trackerFrame:SetScript("OnMouseWheel", ObjectiveTrackerController.onTrackerMouseWheel)
 
+    trackerFrame:SetScript("OnEnter", function()
+        if startHoverWatch then startHoverWatch() end
+    end)
+    trackerFrame:HookScript("OnShow", function(self)
+        if startHoverWatch and ((headerBtn and headerBtn:IsShown() and headerBtn:IsMouseOver()) or self:IsMouseOver()) then
+            startHoverWatch()
+        end
+    end)
     trackerFrame:HookScript("OnHide", function() ObjectiveTrackerController.hideQuestOverlay() end)
+    trackerFrame:HookScript("OnHide", function()
+        ObjectiveTrackerController.hideContextMenu()
+        ObjectiveTrackerController.stopMoveWatch()
+    end)
 
     headerBtn = CreateFrame("Button", "BayzUIQuest_TrackerHeader", trackerFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
     headerBtn:SetPoint("TOPLEFT", trackerFrame, "TOPLEFT", 0, 0)
@@ -1684,13 +2620,76 @@ function ObjectiveTrackerController.prepareTrackerFrame()
 
     local headerText = headerBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     headerText:SetPoint("LEFT", headerBtn, "LEFT", 10, 0)
+    headerText:SetJustifyH("LEFT")
+    headerText:SetWordWrap(false)
     headerText:SetTextColor(unpack(STYLE.accent))
+    do
+        local look = rawget(_G, "BayzUILook")
+        if look and look.Text then look.Text(headerText, "outline") end
+    end
     headerBtn.text = headerText
 
     local switchSign = headerBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     switchSign:SetPoint("RIGHT", headerBtn, "RIGHT", -8, 0)
     switchSign:SetTextColor(unpack(STYLE.accent))
+    do
+        local look = rawget(_G, "BayzUILook")
+        if look and look.Text then look.Text(switchSign, "outline") end
+    end
     headerBtn.toggleSign = switchSign
+
+    local sortBtn = CreateFrame("Button", "BayzUIQuest_SortChip", headerBtn, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    sortBtn:SetSize(44, 18)
+    sortBtn:SetPoint("RIGHT", headerBtn, "RIGHT", -30, 0)
+    sortBtn:SetFrameLevel(headerBtn:GetFrameLevel() + 6)
+    sortBtn:RegisterForClicks("LeftButtonUp")
+    if sortBtn.SetBackdrop then
+        sortBtn:SetBackdrop(FLAT_BACKDROP)
+        sortBtn:SetBackdropColor(0.08, 0.11, 0.15, 0.88)
+        sortBtn:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.85)
+    end
+    local sortTxt = sortBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sortTxt:SetPoint("CENTER", 0, 0)
+    sortTxt:SetTextColor(unpack(STYLE.textSub))
+    sortBtn.txt = sortTxt
+    sortBtn:SetScript("OnMouseDown", function(self) self:SetAlpha(0.75) end)
+    sortBtn:SetScript("OnMouseUp", function(self) self:SetAlpha(1) end)
+    sortBtn:SetScript("OnClick", function()
+        local savedDB = ns:InitializeDatabase()
+        savedDB.trackerSortByDistance = not (savedDB.trackerSortByDistance == true)
+        ObjectiveTrackerController.markProximityDirty()
+        ns:UpdateQuestTracker()
+    end)
+    sortBtn:SetScript("OnEnter", function(self)
+        if startHoverWatch then startHoverWatch() end
+        if self.SetBackdropBorderColor then
+            self:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1.0)
+        end
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            local on = ns:InitializeDatabase().trackerSortByDistance == true
+            GameTooltip:SetText(ns:L(on and "TRACKER_SORT_NEAR" or "TRACKER_SORT_ZONE"), STYLE.accent[1], STYLE.accent[2], STYLE.accent[3])
+            GameTooltip:AddLine(ns:L("TRACKER_SORT_TIP"), STYLE.text[1], STYLE.text[2], STYLE.text[3], true)
+            GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
+            GameTooltip:Show()
+            if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
+        end
+    end)
+    sortBtn:SetScript("OnLeave", function(self)
+        self:SetAlpha(1)
+        local dBVal = ns:InitializeDatabase()
+        local on = dBVal.trackerSortByDistance == true
+        local op = math.max(0.2, math.min(1, tonumber(dBVal.trackerOpacity) or 1))
+        if self.SetBackdropBorderColor then
+            if on then
+                self:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 0.95)
+            else
+                self:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.80 * op)
+            end
+        end
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    headerBtn.sortBtn = sortBtn
 
     local MEDIA_DIR = "Interface\\AddOns\\BayzUI-Quest\\Media\\"
     local function makeHeaderCtrl(iconFile, xOffset, tipFn, onClick)
@@ -1708,7 +2707,24 @@ function ObjectiveTrackerController.prepareTrackerFrame()
         btn.icon:SetPoint("BOTTOMRIGHT", -3, 3)
         if iconFile then btn.icon:SetTexture(MEDIA_DIR .. iconFile .. ".tga") end
         btn:SetScript("OnClick", onClick)
+        btn:SetScript("OnMouseDown", function(self)
+            self:SetAlpha(0.75)
+            if self.icon then
+                self.icon:ClearAllPoints()
+                self.icon:SetPoint("TOPLEFT", 4, -4)
+                self.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+            end
+        end)
+        btn:SetScript("OnMouseUp", function(self)
+            self:SetAlpha(ObjectiveTrackerController.hoverActive and 1 or 0.45)
+            if self.icon then
+                self.icon:ClearAllPoints()
+                self.icon:SetPoint("TOPLEFT", 3, -3)
+                self.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+            end
+        end)
         btn:SetScript("OnEnter", function(self)
+            self:SetAlpha(1)
             if self.SetBackdropColor then
                 self:SetBackdropColor(0.16, 0.24, 0.32, 0.98)
                 self:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1)
@@ -1721,13 +2737,20 @@ function ObjectiveTrackerController.prepareTrackerFrame()
             if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
         end)
         btn:SetScript("OnLeave", function(self)
+            self:SetAlpha(ObjectiveTrackerController.hoverActive and 1 or 0.45)
+            if self.icon then
+                self.icon:ClearAllPoints()
+                self.icon:SetPoint("TOPLEFT", 3, -3)
+                self.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+            end
             if self.SetBackdropColor then
                 self:SetBackdropColor(0.114, 0.157, 0.192, 0.94)
                 self:SetBackdropBorderColor(0.204, 0.298, 0.357, 0.95)
             end
             if GameTooltip then GameTooltip:Hide() end
         end)
-        btn:Hide()
+        btn:SetAlpha(0.45)
+        btn:Show()
         return btn
     end
 
@@ -1760,7 +2783,13 @@ function ObjectiveTrackerController.prepareTrackerFrame()
         ns:ToggleSettings()
     end)
 
+    headerText:ClearAllPoints()
+    headerText:SetPoint("LEFT", headerBtn, "LEFT", 10, 0)
+    headerText:SetPoint("RIGHT", headerBtn.foldBtn, "LEFT", -4, 0)
+    switchSign:Hide()
+
     headerBtn:SetScript("OnEnter", function(self)
+        if startHoverWatch then startHoverWatch() end
         if not ObjectiveTrackerController.hoverActive then
             ObjectiveTrackerController.hoverActive = true
             ns:UpdateQuestTracker()
@@ -1810,10 +2839,218 @@ function ObjectiveTrackerController.prepareTrackerFrame()
     bodyFrame:SetBackdrop(FLAT_BACKDROP)
     bodyFrame:EnableMouse(true)
     bodyFrame:RegisterForDrag("LeftButton")
+    bodyFrame:SetScript("OnEnter", function()
+        if startHoverWatch then startHoverWatch() end
+    end)
     bodyFrame:SetScript("OnDragStart", ObjectiveTrackerController.startTrackerDrag)
     bodyFrame:SetScript("OnDragStop", ObjectiveTrackerController.stopTrackerDrag)
     bodyFrame:EnableMouseWheel(true)
     bodyFrame:SetScript("OnMouseWheel", ObjectiveTrackerController.onTrackerMouseWheel)
+
+    local hudBar = CreateFrame("Frame", "BayzUIQuest_TrackerHudBar", bodyFrame)
+    hudBar:SetPoint("TOPLEFT", bodyFrame, "TOPLEFT", 4, -3)
+    hudBar:SetPoint("TOPRIGHT", bodyFrame, "TOPRIGHT", -4, -3)
+    hudBar:SetHeight(18)
+    hudBar:SetFrameLevel(bodyFrame:GetFrameLevel() + 9)
+    trackerExtras.hudBar = hudBar
+
+    local function makeHudChip(name, onClick, tipFn)
+        local chip = CreateFrame("Button", name, hudBar, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        chip:SetSize(48, 18)
+        chip:RegisterForClicks("LeftButtonUp")
+        if chip.SetBackdrop then
+            chip:SetBackdrop(FLAT_BACKDROP)
+            chip:SetBackdropColor(0.08, 0.11, 0.15, 0.88)
+            chip:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.85)
+        end
+        chip.txt = chip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        chip.txt:SetPoint("CENTER", 0, 0)
+        chip.txt:SetTextColor(unpack(STYLE.textSub))
+        chip:SetScript("OnMouseDown", function(self) self:SetAlpha(0.75) end)
+        chip:SetScript("OnMouseUp", function(self) self:SetAlpha(1) end)
+        chip:SetScript("OnClick", onClick)
+        chip:SetScript("OnEnter", function(self)
+            if startHoverWatch then startHoverWatch() end
+            if self.SetBackdropBorderColor then
+                self:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1.0)
+            end
+            if GameTooltip and tipFn then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                tipFn()
+                GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
+                GameTooltip:Show()
+                if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
+            end
+        end)
+        chip:SetScript("OnLeave", function(self)
+            self:SetAlpha(1)
+            if self.SetBackdropBorderColor then
+                local bc = self._borderColor or STYLE.border
+                self:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 0.85)
+            end
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        return chip
+    end
+
+    local readyBtn = makeHudChip("BayzUIQuest_ReadyChip", function()
+        local savedDB = ns:InitializeDatabase()
+        savedDB.trackerOnlyReady = not (savedDB.trackerOnlyReady == true)
+        ns:UpdateQuestTracker()
+    end, function()
+        local onlyReady = ns:InitializeDatabase().trackerOnlyReady == true
+        GameTooltip:SetText(string.format(ns:L("TRACKER_READY_BADGE"), trackerExtras.readyCount or 0), 0.34, 0.84, 0.58)
+        GameTooltip:AddLine(ns:L("TRACKER_READY_TIP"), STYLE.text[1], STYLE.text[2], STYLE.text[3], true)
+        if onlyReady then
+            GameTooltip:AddLine("ON", 0.34, 0.84, 0.58)
+        end
+    end)
+    readyBtn:SetPoint("LEFT", hudBar, "LEFT", 0, 0)
+    trackerExtras.readyBtn = readyBtn
+
+    local todayBtn = makeHudChip("BayzUIQuest_TodayChip", function()
+        if ns.Progress and type(ns.Progress.Open) == "function" then
+            ns.Progress.Open("today")
+        end
+    end, function()
+        GameTooltip:SetText(ns:L("PROGRESS_TITLE"), STYLE.accent[1], STYLE.accent[2], STYLE.accent[3])
+        GameTooltip:AddLine(ns:L("TRACKER_TODAY_TIP"), STYLE.text[1], STYLE.text[2], STYLE.text[3], true)
+    end)
+    todayBtn:SetPoint("LEFT", readyBtn, "RIGHT", 4, 0)
+    trackerExtras.todayBtn = todayBtn
+
+    sortBtn:SetParent(hudBar)
+    sortBtn:SetFrameLevel(hudBar:GetFrameLevel() + 2)
+    sortBtn:ClearAllPoints()
+    sortBtn:SetPoint("RIGHT", hudBar, "RIGHT", 0, 0)
+
+    local radarFrame = CreateFrame("Frame", "BayzUIQuest_ProximityRadar", bodyFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    radarFrame:SetPoint("TOPLEFT", bodyFrame, "TOPLEFT", 4, -24)
+    radarFrame:SetPoint("TOPRIGHT", bodyFrame, "TOPRIGHT", -4, -24)
+    radarFrame:SetHeight(20)
+    radarFrame:SetFrameLevel(bodyFrame:GetFrameLevel() + 8)
+    do
+        local look = rawget(_G, "BayzUILook")
+        if look and look.Panel then
+            radarFrame.lookPanel = look.Panel(radarFrame, "card")
+            if look.WindowRim then
+                radarFrame.lookRim = look.WindowRim(radarFrame, STYLE.accent)
+            end
+        elseif radarFrame.SetBackdrop then
+            radarFrame:SetBackdrop(FLAT_BACKDROP)
+            radarFrame:SetBackdropColor(0.09, 0.13, 0.18, 0.90)
+            radarFrame:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.85)
+        end
+    end
+
+    local radarHead = CreateFrame("Button", nil, radarFrame)
+    radarHead:SetPoint("TOPLEFT", radarFrame, "TOPLEFT", 0, 0)
+    radarHead:SetPoint("TOPRIGHT", radarFrame, "TOPRIGHT", 0, 0)
+    radarHead:SetHeight(18)
+    radarHead:RegisterForClicks("LeftButtonUp")
+    local radarTitle = radarHead:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    radarTitle:SetPoint("LEFT", radarHead, "LEFT", 6, 0)
+    radarTitle:SetPoint("RIGHT", radarHead, "RIGHT", -34, 0)
+    radarTitle:SetJustifyH("LEFT")
+    radarTitle:SetWordWrap(false)
+    radarTitle:SetTextColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1.0)
+    do
+        local look = rawget(_G, "BayzUILook")
+        if look and look.Text then look.Text(radarTitle, "outline") end
+    end
+    radarHead.title = radarTitle
+
+    local radarBadge = CreateFrame("Frame", nil, radarHead, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    radarBadge:SetSize(26, 14)
+    radarBadge:SetPoint("RIGHT", radarHead, "RIGHT", -4, 0)
+    if radarBadge.SetBackdrop then
+        radarBadge:SetBackdrop(FLAT_BACKDROP)
+        radarBadge:SetBackdropColor(0.14, 0.22, 0.32, 0.95)
+        radarBadge:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 0.85)
+    end
+    local radarBadgeTxt = radarBadge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    radarBadgeTxt:SetPoint("CENTER", 0, 0)
+    radarBadgeTxt:SetTextColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1.0)
+    radarBadge.txt = radarBadgeTxt
+    radarBadge:Hide()
+    radarFrame.head = radarHead
+    radarFrame.badge = radarBadge
+
+    radarHead:SetScript("OnClick", function()
+        local savedDB = ns:InitializeDatabase()
+        savedDB.trackerRadarExpanded = not (savedDB.trackerRadarExpanded ~= false)
+        ns:UpdateQuestTracker()
+    end)
+    radarHead:SetScript("OnEnter", function()
+        if startHoverWatch then startHoverWatch() end
+    end)
+
+    trackerExtras.radarRows = {}
+    for i = 1, 3 do
+        local rBtn = CreateFrame("Button", nil, radarFrame)
+        rBtn:SetHeight(16)
+        rBtn:SetPoint("TOPLEFT", radarFrame, "TOPLEFT", 2, -18 - (i - 1) * 16)
+        rBtn:SetPoint("TOPRIGHT", radarFrame, "TOPRIGHT", -2, -18 - (i - 1) * 16)
+        rBtn:RegisterForClicks("LeftButtonUp")
+        local rHl = rBtn:CreateTexture(nil, "BACKGROUND")
+        rHl:SetAllPoints(rBtn)
+        ObjectiveTrackerController.assignSolidColor(rHl, 1, 1, 1, 0.08)
+        rHl:Hide()
+        rBtn.hl = rHl
+        local rDist = rBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        rDist:SetPoint("RIGHT", rBtn, "RIGHT", -4, 0)
+        rDist:SetJustifyH("RIGHT")
+        rDist:SetTextColor(0.56, 0.65, 0.72, 1.0)
+        rBtn.dist = rDist
+        local rLabel = rBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        rLabel:SetPoint("LEFT", rBtn, "LEFT", 5, 0)
+        rLabel:SetPoint("RIGHT", rDist, "LEFT", -4, 0)
+        rLabel:SetJustifyH("LEFT")
+        rLabel:SetWordWrap(false)
+        do
+            local look = rawget(_G, "BayzUILook")
+            if look and look.Text then
+                look.Text(rDist, "outline")
+                look.Text(rLabel, "outline")
+            end
+        end
+        rBtn.label = rLabel
+        rBtn:SetScript("OnClick", function(self)
+            if self.radarItem then
+                ObjectiveTrackerController.guideToRadarItem(self.radarItem)
+            end
+        end)
+        rBtn:SetScript("OnEnter", function(self)
+            self.hl:Show()
+            if startHoverWatch then startHoverWatch() end
+            local item = self.radarItem
+            if item and GameTooltip then
+                local cxVal = self:GetCenter() or 0
+                local swVal = (UIParent and UIParent:GetWidth()) or 1920
+                GameTooltip:SetOwner(self, cxVal < (swVal * 0.5) and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+                local kindKey = (item.kind == "turnin" and "TRACKER_RADAR_TURNIN")
+                    or (item.kind == "available" and "TRACKER_RADAR_AVAILABLE")
+                    or "TRACKER_RADAR_OBJECTIVE"
+                GameTooltip:SetText(item.title or "", 1, 0.85, 0.30)
+                GameTooltip:AddLine(ns:L(kindKey) .. (item.tag and (" · " .. item.tag) or ""), STYLE.accent[1], STYLE.accent[2], STYLE.accent[3])
+                if item.giverName and item.giverName ~= "" then
+                    GameTooltip:AddLine(item.giverName, STYLE.text[1], STYLE.text[2], STYLE.text[3])
+                end
+                GameTooltip:AddLine(ns:L("TRACKER_RADAR_CLICK"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
+                GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
+                GameTooltip:Show()
+                if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
+            end
+        end)
+        rBtn:SetScript("OnLeave", function(self)
+            self.hl:Hide()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        rBtn:Hide()
+        trackerExtras.radarRows[i] = rBtn
+    end
+    radarFrame:Hide()
+    trackerExtras.radarFrame = radarFrame
 
     scrollFrame = CreateFrame("ScrollFrame", "BayzUIQuest_TrackerScrollFrame", bodyFrame)
     scrollFrame:SetPoint("TOPLEFT", bodyFrame, "TOPLEFT", 2, -4)
@@ -1952,6 +3189,8 @@ function ns:UpdateQuestTracker()
             trackerFrame:Hide()
         end
         ObjectiveTrackerController.hideQuestOverlay()
+        ObjectiveTrackerController.hideContextMenu()
+        ObjectiveTrackerController.stopMoveWatch()
         return
     end
 
@@ -1968,27 +3207,121 @@ function ns:UpdateQuestTracker()
     local expanded = savedDB.trackerExpanded ~= false
     local presentZoneAndLevel = savedDB.trackerShowZone ~= false
 
-    local baseTitle = string.format("BayzUI - Quest  |cffa7b9c5%d/%d|r  |cff8fd3ff%s|r", totalActive, maxQuests,
-        string.format(ns:L("TRACKER_LISTED"), listed or 0))
+    local readyCount = 0
+    for _, zName in ipairs(zoneOrder) do
+        for _, q in ipairs(zones[zName] or {}) do
+            if q.isComplete == 1 then readyCount = readyCount + 1 end
+        end
+    end
+    trackerExtras.readyCount = readyCount
+
+    local readyPill = readyCount > 0
+        and ("  |cff56c896" .. string.format(ns:L("TRACKER_READY_BADGE"), readyCount) .. "|r")
+        or ("  |cff8fd3ff" .. string.format(ns:L("TRACKER_LISTED"), listed or 0) .. "|r")
+    local foldPrefix = (not expanded) and ">  " or ""
+    local baseTitle = foldPrefix .. string.format("BayzUI - Quest  |cffa7b9c5%d/%d|r", totalActive, maxQuests) .. readyPill
     if hasResizingTracker then
         headerBtn.text:SetText(string.format("%s (%d×%d)", baseTitle, userWidth, userBodyHeight))
     else
         headerBtn.text:SetText(baseTitle)
     end
-    headerBtn.toggleSign:SetText(expanded and "[-]" or "[+]")
+    if headerBtn.toggleSign then headerBtn.toggleSign:Hide() end
 
     local op = math.max(0.2, math.min(1, tonumber(savedDB.trackerOpacity) or 1))
     local locked = savedDB.trackerLocked and true or false
     local hovered = ObjectiveTrackerController.hoverActive and true or false
-    headerBtn.toggleSign:SetShown(not hovered)
-    if headerBtn.foldBtn then headerBtn.foldBtn:SetShown(hovered) end
+    local ctrlAlpha = hovered and 1.0 or 0.45
+    if headerBtn.foldBtn then
+        headerBtn.foldBtn:SetAlpha(ctrlAlpha)
+        headerBtn.foldBtn:Show()
+    end
     if headerBtn.lockBtn then
-        headerBtn.lockBtn:SetShown(hovered)
+        headerBtn.lockBtn:SetAlpha(ctrlAlpha)
+        headerBtn.lockBtn:Show()
         headerBtn.lockBtn.icon:SetTexture("Interface\\AddOns\\BayzUI-Quest\\Media\\" .. (locked and "lock" or "unlock") .. ".tga")
     end
-    if headerBtn.gearBtn then headerBtn.gearBtn:SetShown(hovered) end
+    if headerBtn.gearBtn then
+        headerBtn.gearBtn:SetAlpha(ctrlAlpha)
+        headerBtn.gearBtn:Show()
+    end
+    local innerHudW = math.max(120, (userWidth or 220) - 8)
+    local rw, tw, chipW = 0, 0, 0
+    if trackerExtras.readyBtn then
+        local onlyReady = savedDB.trackerOnlyReady == true
+        local rBtn = trackerExtras.readyBtn
+        rBtn.txt:SetText(string.format(ns:L("TRACKER_READY_BADGE"), readyCount))
+        rw = math.max(46, math.min(76, math.ceil((rBtn.txt:GetStringWidth() or 36) + 12)))
+        local rActive = onlyReady or readyCount > 0
+        if rBtn.SetBackdropColor then
+            if onlyReady then
+                rBtn:SetBackdropColor(0.11, 0.28, 0.20, 0.96 * op)
+                rBtn._borderColor = { 0.34, 0.84, 0.58, 0.98 }
+                rBtn:SetBackdropBorderColor(0.34, 0.84, 0.58, 0.98)
+                rBtn.txt:SetTextColor(0.68, 1.0, 0.82, 1.0)
+            elseif readyCount > 0 then
+                rBtn:SetBackdropColor(0.08, 0.20, 0.15, 0.90 * op)
+                rBtn._borderColor = { 0.34, 0.78, 0.56, 0.88 * op }
+                rBtn:SetBackdropBorderColor(0.34, 0.78, 0.56, 0.88 * op)
+                rBtn.txt:SetTextColor(0.50, 0.94, 0.72, 1.0)
+            else
+                rBtn:SetBackdropColor(0.08, 0.11, 0.15, (hovered and 0.90 or 0.70) * op)
+                rBtn._borderColor = { STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.75 * op }
+                rBtn:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.75 * op)
+                rBtn.txt:SetTextColor(unpack(STYLE.textSub))
+            end
+        end
+        rBtn:SetAlpha(rActive and 1 or (hovered and 0.95 or 0.78))
+    end
+    if trackerExtras.todayBtn then
+        local tBtn = trackerExtras.todayBtn
+        tBtn.txt:SetText(ns:L("TRACKER_TODAY_BTN"))
+        tw = math.max(38, math.min(60, math.ceil((tBtn.txt:GetStringWidth() or 28) + 12)))
+        if tBtn.SetBackdropColor then
+            tBtn:SetBackdropColor(0.08, 0.13, 0.19, (hovered and 0.92 or 0.74) * op)
+            tBtn._borderColor = { STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.82 * op }
+            tBtn:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.82 * op)
+            tBtn.txt:SetTextColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 1.0)
+        end
+    end
+    if headerBtn.sortBtn then
+        local sortOn = savedDB.trackerSortByDistance == true
+        headerBtn.sortBtn.txt:SetText(ns:L("TRACKER_SORT_NEAR"))
+        chipW = math.max(38, math.min(60, math.ceil((headerBtn.sortBtn.txt:GetStringWidth() or 28) + 12)))
+        if headerBtn.sortBtn.SetBackdropColor then
+            if sortOn then
+                headerBtn.sortBtn:SetBackdropColor(0.16, 0.25, 0.36, 0.96 * op)
+                headerBtn.sortBtn:SetBackdropBorderColor(STYLE.accent[1], STYLE.accent[2], STYLE.accent[3], 0.95)
+                headerBtn.sortBtn.txt:SetTextColor(0.96, 0.98, 1.0, 1.0)
+            else
+                headerBtn.sortBtn:SetBackdropColor(0.08, 0.11, 0.15, (hovered and 0.92 or 0.72) * op)
+                headerBtn.sortBtn:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.80 * op)
+                headerBtn.sortBtn.txt:SetTextColor(unpack(STYLE.textSub))
+            end
+        end
+        headerBtn.sortBtn:Show()
+    end
+    local totalChipW = rw + tw + chipW + 8
+    if totalChipW > innerHudW and totalChipW > 0 then
+        local avail = math.max(90, innerHudW - 8)
+        local scale = avail / math.max(1, rw + tw + chipW)
+        rw = math.max(34, math.floor(rw * scale))
+        tw = math.max(30, math.floor(tw * scale))
+        chipW = math.max(30, avail - rw - tw)
+    end
+    if trackerExtras.readyBtn then
+        trackerExtras.readyBtn:SetWidth(rw)
+        if ns.UIKit and ns.UIKit.FitFontString then ns.UIKit:FitFontString(trackerExtras.readyBtn.txt, math.max(20, rw - 6), 1) end
+    end
+    if trackerExtras.todayBtn then
+        trackerExtras.todayBtn:SetWidth(tw)
+        if ns.UIKit and ns.UIKit.FitFontString then ns.UIKit:FitFontString(trackerExtras.todayBtn.txt, math.max(20, tw - 6), 1) end
+    end
+    if headerBtn.sortBtn then
+        headerBtn.sortBtn:SetWidth(chipW)
+        if ns.UIKit and ns.UIKit.FitFontString then ns.UIKit:FitFontString(headerBtn.sortBtn.txt, math.max(20, chipW - 6), 1) end
+    end
     if not ObjectiveTrackerController.hasInCombat() then
-        for _, handle in ipairs({ resizeGripBR, resizeBarBottom }) do
+        for _, handle in ipairs({ resizeGripBR, resizeGripBL, resizeBarBottom }) do
             if handle then handle:SetShown(not locked) end
         end
     end
@@ -2027,6 +3360,8 @@ function ns:UpdateQuestTracker()
         ObjectiveTrackerController.dismissUnusedPools(0, 0)
         bodyFrame:Hide()
         ObjectiveTrackerController.hideQuestOverlay()
+        ObjectiveTrackerController.hideContextMenu()
+        ObjectiveTrackerController.stopMoveWatch()
         trackerFrame:SetSize(userWidth, HEADER_HEIGHT)
         return
     end
@@ -2046,6 +3381,118 @@ function ns:UpdateQuestTracker()
     else
         bodyFrame:SetBackdropColor(0, 0, 0, 0)
         bodyFrame:SetBackdropBorderColor(0, 0, 0, 0)
+    end
+
+    local sortByDist = savedDB.trackerSortByDistance == true
+    local showRadar = savedDB.trackerShowRadar ~= false
+    if (sortByDist or showRadar) and trackerExtras.distDirty then
+        ObjectiveTrackerController.refreshProximityData(zoneOrder, zones, false)
+    end
+
+    local radarHeight = 0
+    local radarFrame = trackerExtras.radarFrame
+    if radarFrame then
+        local rItems = showRadar and trackerExtras.radarItems or {}
+        if #rItems > 0 then
+            local rExpanded = savedDB.trackerRadarExpanded ~= false
+            local shownRows = rExpanded and math.min(3, #rItems) or 0
+            local rFrameH = rExpanded and (20 + shownRows * 16 + 2) or 20
+            radarFrame:SetHeight(rFrameH)
+            if radarFrame.lookPanel then
+                local gAlpha = (solid and 0.90 or 0.45) * op
+                local eAlpha = (solid and 0.85 or 0.35) * op
+                if radarFrame.lookPanel.ground and radarFrame.lookPanel.ground.SetAlpha then
+                    radarFrame.lookPanel.ground:SetAlpha(gAlpha)
+                end
+                if radarFrame.lookPanel.edge and radarFrame.lookPanel.edge.SetAlpha then
+                    radarFrame.lookPanel.edge:SetAlpha(eAlpha)
+                end
+                if radarFrame.lookRim and radarFrame.lookRim.SetShown then
+                    radarFrame.lookRim:SetShown(solid)
+                end
+            elseif radarFrame.SetBackdropColor then
+                if solid then
+                    radarFrame:SetBackdropColor(0.09, 0.13, 0.18, 0.90 * op)
+                    radarFrame:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.85 * op)
+                else
+                    radarFrame:SetBackdropColor(0.05, 0.08, 0.12, 0.45 * op)
+                    radarFrame:SetBackdropBorderColor(STYLE.border[1], STYLE.border[2], STYLE.border[3], 0.35 * op)
+                end
+            end
+            radarFrame.head.title:SetText((rExpanded and "▾ " or "▸ ") .. ns:L("TRACKER_RADAR_TITLE") .. string.format(" (%d)", #rItems))
+            if #rItems > 3 then
+                radarFrame.badge.txt:SetText("+" .. tostring(#rItems - 3))
+                radarFrame.badge:Show()
+            else
+                radarFrame.badge:Hide()
+            end
+            for i = 1, 3 do
+                local rRow = trackerExtras.radarRows[i]
+                local item = rExpanded and rItems[i] or nil
+                if item and rRow then
+                    rRow.radarItem = item
+                    local mark = (item.kind == "turnin" and "|cff40ff59?|r ")
+                        or (item.kind == "available" and "|cffffd100!|r ")
+                        or "|cff4fd1ff•|r "
+                    rRow.label:SetText(mark .. (item.title or ""))
+                    rRow.dist:SetText(item.tag or "")
+                    rRow:Show()
+                elseif rRow then
+                    rRow.radarItem = nil
+                    rRow:Hide()
+                end
+            end
+            radarFrame:Show()
+            radarHeight = rFrameH + 4
+        else
+            radarFrame:Hide()
+        end
+    end
+
+    local HUD_BAR_H = 22
+    scrollFrame:ClearAllPoints()
+    scrollFrame:SetPoint("TOPLEFT", bodyFrame, "TOPLEFT", 2, -4 - HUD_BAR_H - radarHeight)
+    scrollFrame:SetPoint("BOTTOMRIGHT", bodyFrame, "BOTTOMRIGHT", -12, 8)
+    scrollBar:ClearAllPoints()
+    scrollBar:SetPoint("TOPRIGHT", bodyFrame, "TOPRIGHT", -3, -4 - HUD_BAR_H - radarHeight)
+    scrollBar:SetPoint("BOTTOMRIGHT", bodyFrame, "BOTTOMRIGHT", -3, 16)
+
+    local renderZoneOrder = zoneOrder
+    local renderZones = zones
+    local showZoneHeaders = presentZoneAndLevel
+    if savedDB.trackerOnlyReady == true then
+        local filteredOrder, filteredZones = {}, {}
+        for _, zName in ipairs(zoneOrder) do
+            local rList = {}
+            for _, q in ipairs(zones[zName] or {}) do
+                if q.isComplete == 1 then rList[#rList + 1] = q end
+            end
+            if #rList > 0 then
+                filteredOrder[#filteredOrder + 1] = zName
+                filteredZones[zName] = rList
+            end
+        end
+        renderZoneOrder = filteredOrder
+        renderZones = filteredZones
+    end
+    if sortByDist and #renderZoneOrder > 0 then
+        local flat = {}
+        for _, zName in ipairs(renderZoneOrder) do
+            for _, q in ipairs(renderZones[zName] or {}) do
+                flat[#flat + 1] = q
+            end
+        end
+        table.sort(flat, function(a, b)
+            local da = trackerExtras.distCache[a.questID] and trackerExtras.distCache[a.questID].dist or math.huge
+            local db = trackerExtras.distCache[b.questID] and trackerExtras.distCache[b.questID].dist or math.huge
+            if da ~= db then return da < db end
+            if (a.isComplete == 1) ~= (b.isComplete == 1) then return a.isComplete == 1 end
+            if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+            return (a.title or "") < (b.title or "")
+        end)
+        renderZoneOrder = { "__NEAREST__" }
+        renderZones = { ["__NEAREST__"] = flat }
+        showZoneHeaders = false
     end
 
     local innerWidth = userWidth - 18
@@ -2068,7 +3515,18 @@ function ns:UpdateQuestTracker()
 
     local superTrackedID = (C_SuperTrack and type(C_SuperTrack.GetSuperTrackedQuestID) == "function" and C_SuperTrack.GetSuperTrackedQuestID()) or nil
 
-    if #zoneOrder == 0 then
+    local lookForText = rawget(_G, "BayzUILook")
+    local function outlineTrackerFS(fs)
+        if not fs then return end
+        if lookForText and lookForText.Text then
+            lookForText.Text(fs, "outline")
+        elseif fs.SetShadowOffset then
+            fs:SetShadowColor(0, 0, 0, 1)
+            fs:SetShadowOffset(1, -1)
+        end
+    end
+
+    if #renderZoneOrder == 0 then
         lineIdx = lineIdx + 1
         local emptyLine = ObjectiveTrackerController.acquireTrackerRowWidget(lineIdx)
         emptyLine.questData = nil
@@ -2079,19 +3537,30 @@ function ns:UpdateQuestTracker()
         emptyLine.text:SetPoint("TOPLEFT", emptyLine, "TOPLEFT", 2, 0)
         emptyLine.text:SetWidth(innerWidth - 12)
         emptyLine.text:SetFontObject(GameFontDisableSmall)
+        outlineTrackerFS(emptyLine.text)
         emptyLine.text:SetTextColor(unpack(STYLE.textSub))
-        emptyLine.text:SetText(self:L("TRACKER_EMPTY"))
+        if savedDB.trackerOnlyReady == true and #zoneOrder > 0 then
+            emptyLine.text:SetText(string.format(ns:L("TRACKER_READY_BADGE"), 0) .. " · " .. ns:L("TRACKER_EMPTY"))
+            emptyLine:SetScript("OnClick", function(_, button)
+                if button == "LeftButton" then
+                    savedDB.trackerOnlyReady = false
+                    ns:UpdateQuestTracker()
+                end
+            end)
+        else
+            emptyLine.text:SetText(self:L("TRACKER_EMPTY"))
+            emptyLine:SetScript("OnClick", nil)
+        end
         local headerBar = math.max(14, (emptyLine.text:GetStringHeight() or 12) + 2)
         emptyLine:SetSize(innerWidth - 8, headerBar)
         ObjectiveTrackerController.fitLineHit(emptyLine, 2, solid)
-        emptyLine:SetScript("OnClick", nil)
         yOffset = yOffset - headerBar - 4
     else
-        for _, zoneName in ipairs(zoneOrder) do
-            local questList = zones[zoneName]
-            local hasZoneCollapsed = presentZoneAndLevel and collapsedZones[zoneName] == true
+        for _, zoneName in ipairs(renderZoneOrder) do
+            local questList = renderZones[zoneName]
+            local hasZoneCollapsed = showZoneHeaders and collapsedZones[zoneName] == true
 
-            if presentZoneAndLevel then
+            if showZoneHeaders then
                 lineIdx = lineIdx + 1
                 local zLine = ObjectiveTrackerController.acquireTrackerRowWidget(lineIdx)
                 zLine.questData = nil
@@ -2102,6 +3571,7 @@ function ns:UpdateQuestTracker()
                 zLine.text:SetPoint("TOPLEFT", zLine, "TOPLEFT", 0, 0)
                 zLine.text:SetWidth(innerWidth - 10)
                 zLine.text:SetFontObject(GameFontNormalSmall)
+                outlineTrackerFS(zLine.text)
                 zLine.text:SetTextColor(unpack(STYLE.zone))
                 local zDisplay = (hasZoneCollapsed and "▸ " or "▾ ") .. zoneName .. (hasZoneCollapsed and string.format(" (%d) +", #questList) or "")
                 zLine.text:SetText(zDisplay)
@@ -2150,10 +3620,25 @@ function ns:UpdateQuestTracker()
                         ns:UpdateQuestTracker()
                     end)
 
+                    local partyBtnIndent = 0
+                    if priorityQueue.isGroupQuest and qLine.partyBtn then
+                        qLine.partyBtn.txt:SetText(self:L("TRACKER_PARTY_BTN"))
+                        local pbW = math.max(28, math.min(44, math.ceil((qLine.partyBtn.txt:GetStringWidth() or 20) + 10)))
+                        qLine.partyBtn:SetWidth(pbW)
+                        qLine.partyBtn:SetScript("OnClick", function()
+                            ObjectiveTrackerController.openGroupFinderForQuest(priorityQueue)
+                        end)
+                        qLine.partyBtn:Show()
+                        partyBtnIndent = pbW + 4
+                    elseif qLine.partyBtn then
+                        qLine.partyBtn:Hide()
+                    end
+
                     qLine.text:ClearAllPoints()
                     qLine.text:SetPoint("TOPLEFT", qLine, "TOPLEFT", 15, 0)
-                    qLine.text:SetWidth(math.max(80, innerWidth - 24 - itemIndent))
+                    qLine.text:SetWidth(math.max(70, innerWidth - 24 - itemIndent - partyBtnIndent))
                     qLine.text:SetFontObject(GameFontNormalSmall)
+                    outlineTrackerFS(qLine.text)
 
                     local diffHex = presentZoneAndLevel and ObjectiveTrackerController.resolveDifficultyHex(priorityQueue.level, priorityQueue.questID) or "|cffffd100"
                     local lvPrefix = presentZoneAndLevel and string.format("[%d%s] ", priorityQueue.level or 1, priorityQueue.tagSuffix or "") or ""
@@ -2165,16 +3650,18 @@ function ns:UpdateQuestTracker()
                         stateSuffix = " |cffff5555" .. self:L("TRACKER_FAILED_TAG") .. "|r"
                     end
 
+                    local distRec = trackerExtras.distCache[priorityQueue.questID]
+                    local distSuffix = (distRec and distRec.tag) and ObjectiveTrackerController.distanceTagColor(distRec.tag) or ""
                     local partySuffix = ObjectiveTrackerController.resolvePartySuffix(priorityQueue)
                     local newMark = ObjectiveTrackerController.isQuestNew(priorityQueue.questID) and "|cff4fd1ffNEW|r " or ""
                     local xpSuffix = ns.XP and ns.XP.questSuffix and ns.XP.questSuffix(priorityQueue.questID) or ""
-                    qLine.text:SetText(focusMark .. newMark .. diffHex .. lvPrefix .. (priorityQueue.title or "") .. "|r" .. stateSuffix .. xpSuffix .. partySuffix)
+                    qLine.text:SetText(focusMark .. newMark .. diffHex .. lvPrefix .. (priorityQueue.title or "") .. "|r" .. distSuffix .. stateSuffix .. xpSuffix .. partySuffix)
 
                     local qhVal = math.max(15, (qLine.text:GetStringHeight() or 13) + 2)
                     qLine:SetSize(math.max(90, innerWidth - 8 - itemIndent), qhVal)
                     ObjectiveTrackerController.fitLineHit(qLine, 15, solid)
 
-                    local function onQuestOrObjClick(_, button)
+                    local function onQuestOrObjClick(selfLine, button)
                         if ObjectiveTrackerController.handleQuickResetClick(button) then return end
                         if button == "LeftButton" then
                             if IsShiftKeyDown and IsShiftKeyDown() then
@@ -2196,8 +3683,7 @@ function ns:UpdateQuestTracker()
                             if IsAltKeyDown and IsAltKeyDown() then
                                 ObjectiveTrackerController.dismissOrUntrackQuest(priorityQueue)
                             else
-                                collapsedQuests[priorityQueue.questID] = not collapsedQuests[priorityQueue.questID] or nil
-                                ns:UpdateQuestTracker()
+                                ObjectiveTrackerController.openQuestContextMenu(priorityQueue, selfLine)
                             end
                         end
                     end
@@ -2218,6 +3704,7 @@ function ns:UpdateQuestTracker()
                             cLine.text:SetPoint("TOPLEFT", cLine, "TOPLEFT", 0, 0)
                             cLine.text:SetWidth(objTextWidth)
                             cLine.text:SetFontObject(GameFontHighlightSmall)
+                            outlineTrackerFS(cLine.text)
                             cLine.text:SetText("|cff40ff59• " .. self:L("TRACKER_QUEST_COMPLETE") .. "|r")
                             local chVal = math.max(14, (cLine.text:GetStringHeight() or 12) + 1)
                             cLine:SetSize(objTextWidth, chVal)
@@ -2235,6 +3722,7 @@ function ns:UpdateQuestTracker()
                             fLine.text:SetPoint("TOPLEFT", fLine, "TOPLEFT", 0, 0)
                             fLine.text:SetWidth(objTextWidth)
                             fLine.text:SetFontObject(GameFontHighlightSmall)
+                            outlineTrackerFS(fLine.text)
                             fLine.text:SetText("|cffff5555• " .. self:L("TRACKER_QUEST_FAILED") .. "|r")
                             local fhVal = math.max(14, (fLine.text:GetStringHeight() or 12) + 1)
                             fLine:SetSize(objTextWidth, fhVal)
@@ -2254,6 +3742,7 @@ function ns:UpdateQuestTracker()
                                 oLine.text:SetPoint("TOPLEFT", oLine, "TOPLEFT", 0, 0)
                                 oLine.text:SetWidth(objTextWidth)
                                 oLine.text:SetFontObject(GameFontHighlightSmall)
+                                outlineTrackerFS(oLine.text)
 
                                 local cHex = ObjectiveTrackerController.resolveObjectiveProgressHex(obj.numFulfilled, obj.numRequired, obj.finished or priorityQueue.isComplete == 1)
                                 oLine.text:SetText(cHex .. "• " .. (obj.text or "") .. "|r")
@@ -2275,13 +3764,35 @@ function ns:UpdateQuestTracker()
 
     ObjectiveTrackerController.dismissUnusedPools(lineIdx, btnIdx)
 
+    for i = 1, lineIdx do
+        local row = linePool[i]
+        if row then
+            local curQID = row.questData and row.questData.questID or nil
+            if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then
+                if not curQID or not row:IsVisible() then
+                    GameTooltip:Hide()
+                elseif curQID ~= row._prevQuestID then
+                    if row.IsMouseOver and row:IsMouseOver() then
+                        ObjectiveTrackerController.populateRowTooltip(row)
+                    else
+                        GameTooltip:Hide()
+                    end
+                end
+            end
+            if row.hl and row:IsVisible() and row.IsMouseOver and row:IsMouseOver() then
+                row.hl:Show()
+            end
+            row._prevQuestID = nil
+        end
+    end
+
     local totalContentHeight = math.max(20, math.abs(yOffset) + 6)
     scrollChild:SetHeight(totalContentHeight)
 
     bodyFrame:SetHeight(userBodyHeight)
     trackerFrame:SetSize(userWidth, HEADER_HEIGHT + 2 + userBodyHeight)
 
-    local viewHeight = math.max(20, userBodyHeight - 12)
+    local viewHeight = math.max(20, userBodyHeight - 12 - HUD_BAR_H - radarHeight)
     if totalContentHeight > viewHeight + 1 then
         maxScrollOffset = totalContentHeight - viewHeight
         currentScrollOffset = ObjectiveTrackerController.clampValue(currentScrollOffset, 0, maxScrollOffset)
@@ -2314,6 +3825,7 @@ local trackerEvents = CreateFrame("Frame")
 for _, eventFrame in ipairs({
     "PLAYER_LOGIN",
     "PLAYER_ENTERING_WORLD",
+    "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED",
     "QUEST_LOG_UPDATE",
     "QUEST_WATCH_LIST_CHANGED",
@@ -2325,11 +3837,49 @@ for _, eventFrame in ipairs({
     "GROUP_ROSTER_UPDATE",
     "BAG_UPDATE_DELAYED",
     "ZONE_CHANGED_NEW_AREA",
+    "ZONE_CHANGED",
+    "ZONE_CHANGED_INDOORS",
+    "PLAYER_STARTED_MOVING",
+    "PLAYER_STOPPED_MOVING",
 }) do
     pcall(trackerEvents.RegisterEvent, trackerEvents, eventFrame)
 end
 
 trackerEvents:SetScript("OnEvent", function(_, event, arg1, arg2)
+    if event == "PLAYER_REGEN_DISABLED" then
+        if questOverlay then
+            local line = questOverlay.line
+            if line and line.hl then line.hl:Hide() end
+            ObjectiveTrackerController.hideQuestOverlay()
+        end
+        if trackerFrame and trackerFrame.isDragging then
+            ObjectiveTrackerController.stopTrackerDrag()
+        end
+        if hasResizingTracker then
+            ObjectiveTrackerController.stopTrackerResize()
+        end
+        return
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if pendingHideOverlay then
+            ObjectiveTrackerController.hideQuestOverlay()
+        end
+        if pendingStopTrackerDrag and trackerFrame then
+            pendingStopTrackerDrag = false
+            trackerFrame:StopMovingOrSizing()
+        end
+        if pendingPersistTrackerPos then
+            pendingPersistTrackerPos = false
+            ObjectiveTrackerController.persistTrackerPosition()
+        end
+    end
+    if event == "PLAYER_STARTED_MOVING" then
+        ObjectiveTrackerController.startMoveWatch()
+        return
+    elseif event == "PLAYER_STOPPED_MOVING" then
+        ObjectiveTrackerController.stopMoveWatch()
+        ObjectiveTrackerController.checkMovementRefresh(false)
+        return
+    end
     if event == "UNIT_QUEST_LOG_CHANGED" then
         if type(arg1) ~= "string" or (type(issecretvalue) == "function" and issecretvalue(arg1)) then return end
         if arg1 ~= "player" then
@@ -2342,6 +3892,9 @@ trackerEvents:SetScript("OnEvent", function(_, event, arg1, arg2)
     end
     if event == "PLAYER_LOGIN" then
         ObjectiveTrackerController.installQuestWatchHooks()
+    elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA"
+        or event == "PLAYER_ENTERING_WORLD" or event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" then
+        ObjectiveTrackerController.markProximityDirty()
     elseif event == "QUEST_WATCH_LIST_CHANGED" then
         local qID = tonumber(arg1)
         if qID and qID > 0 and not hasInternalWatchEdit then
@@ -2360,6 +3913,7 @@ trackerEvents:SetScript("OnEvent", function(_, event, arg1, arg2)
             end
         end
     elseif event == "QUEST_ACCEPTED" then
+        ObjectiveTrackerController.markProximityDirty()
         local qID = tonumber(arg2) or tonumber(arg1)
         if qID and qID > 0 then
             ObjectiveTrackerController.markQuestNew(qID, true)
@@ -2367,6 +3921,7 @@ trackerEvents:SetScript("OnEvent", function(_, event, arg1, arg2)
             return
         end
     elseif event == "QUEST_REMOVED" then
+        ObjectiveTrackerController.markProximityDirty()
         local qID = tonumber(arg1)
         if qID and qID > 0 then
             local savedDB = ns:InitializeDatabase()
@@ -2376,6 +3931,7 @@ trackerEvents:SetScript("OnEvent", function(_, event, arg1, arg2)
             ObjectiveTrackerController.markQuestNew(qID, false)
             questMetaCache[qID] = nil
             lastWatchedState[qID] = nil
+            trackerExtras.distCache[qID] = nil
         end
     end
     ns:ScheduleTrackerUpdate()
@@ -2389,24 +3945,36 @@ function ObjectiveTrackerController.hoverWanted(active, headerSeconds, onList, b
 end
 
 local hoverWatch = CreateFrame("Frame")
+hoverWatch:Hide()
 local hoverElapsed = 0
 local headerSince = nil
+startHoverWatch = function()
+    hoverElapsed = 0
+    if not hoverWatch:IsShown() then hoverWatch:Show() end
+end
 hoverWatch:SetScript("OnUpdate", function(_, elapsed)
     hoverElapsed = hoverElapsed + (elapsed or 0)
     if hoverElapsed < 0.1 then return end
     hoverElapsed = 0
     local over = false
+    local onHeader = false
+    local busy = false
     if trackerFrame and trackerFrame:IsShown() then
-        local onHeader = headerBtn and headerBtn:IsShown() and headerBtn:IsMouseOver()
+        onHeader = headerBtn and headerBtn:IsShown() and headerBtn:IsMouseOver()
         if onHeader then headerSince = headerSince or GetTime() else headerSince = nil end
-        local onList = trackerFrame:IsMouseOver() or (questOverlay and questOverlay:IsShown() and questOverlay:IsMouseOver())
+        local onList = trackerFrame:IsMouseOver() or (questOverlay and questOverlay:IsShown() and not pendingHideOverlay and questOverlay:IsMouseOver())
+        busy = trackerFrame.isDragging or hasResizingTracker
         over = ObjectiveTrackerController.hoverWanted(ObjectiveTrackerController.hoverActive,
-            headerSince and (GetTime() - headerSince) or nil, onList, trackerFrame.isDragging or hasResizingTracker)
+            headerSince and (GetTime() - headerSince) or nil, onList, busy)
     else
         headerSince = nil
     end
     if over ~= (ObjectiveTrackerController.hoverActive or false) then
         ObjectiveTrackerController.hoverActive = over
         ns:UpdateQuestTracker()
+    end
+    if not over and not onHeader and not busy then
+        hoverElapsed = 0
+        hoverWatch:Hide()
     end
 end)

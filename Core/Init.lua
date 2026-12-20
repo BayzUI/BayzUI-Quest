@@ -26,6 +26,9 @@ ns.DEFAULTS = {
     trackerTrackAll = true,
     trackerShowZone = true,
     trackerShowBg = true,
+    trackerSortByDistance = false,
+    trackerShowRadar = true,
+    trackerRadarExpanded = true,
     trackerOpacity = 1.0,
     trackerLocked = false,
     npcQuestTooltip = true,
@@ -246,6 +249,12 @@ function ns.MapData()
     local api = ns.MapAPI()
     local data = api and type(api.GetData) == "function" and api.GetData()
     return type(data) == "table" and data or EMPTY
+end
+
+function ns.MapEntityIndex()
+    local api = ns.MapAPI()
+    local idx = api and type(api.EntityIndex) == "function" and api.EntityIndex()
+    return type(idx) == "table" and idx or nil
 end
 
 function ns.MapTranslations()

@@ -147,14 +147,28 @@ function XP.rates()
     local s = char and char.session
     if not s then return nil, nil end
     local from = s.active - RATE_WINDOW
-    local keep, recent = {}, 0
-    for _, e in ipairs(s.events) do
-        if type(e) == "table" and (tonumber(e[1]) or -1) >= from then
-            keep[#keep + 1] = e
-            recent = recent + (tonumber(e[2]) or 0)
+    local eventsList = s.events
+    local n = #eventsList
+    local recent = 0
+    local first = eventsList[1]
+    if n > 0 and (type(first) ~= "table" or (tonumber(first[1]) or -1) < from) then
+        local keep = {}
+        for i = 1, n do
+            local e = eventsList[i]
+            if type(e) == "table" and (tonumber(e[1]) or -1) >= from then
+                keep[#keep + 1] = e
+                recent = recent + (tonumber(e[2]) or 0)
+            end
+        end
+        s.events = keep
+    else
+        for i = 1, n do
+            local e = eventsList[i]
+            if type(e) == "table" then
+                recent = recent + (tonumber(e[2]) or 0)
+            end
         end
     end
-    s.events = keep
     local span = min(RATE_WINDOW, s.active)
     local r15 = span >= 60 and recent / span * 3600 or nil
     local rs = s.active >= 60 and s.gain / s.active * 3600 or nil
@@ -509,15 +523,23 @@ function XP.build()
     if f.SetDontSavePosition then pcall(f.SetDontSavePosition, f, true) end
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
-    if ns.UIKit and ns.UIKit.ApplySurface then
+    local look = rawget(_G, "BayzUILook")
+    if look and look.Panel then
+        f.lookPanel = look.Panel(f, "window")
+        if look.WindowRim then
+            f.lookRim = look.WindowRim(f, COLOR.fill)
+        end
+    elseif ns.UIKit and ns.UIKit.ApplySurface then
         ns.UIKit:ApplySurface(f, { 0.071, 0.094, 0.122, 0.82 }, { 0.204, 0.298, 0.357, 0.90 })
     end
 
-    f.top = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.top:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -5)
     f.topRight = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.topRight:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -5)
     f.topRight:SetJustifyH("RIGHT")
+    f.top = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.top:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -5)
+    f.top:SetPoint("RIGHT", f.topRight, "LEFT", -6, 0)
+    f.top:SetJustifyH("LEFT")
 
     local bar = CreateFrame("Frame", nil, f)
     bar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -19)
@@ -525,7 +547,12 @@ function XP.build()
     f.bar = bar
     local function tex(layer, sub, color, alpha)
         local t = bar:CreateTexture(nil, layer, nil, sub)
-        t:SetColorTexture(color[1], color[2], color[3], alpha or 1)
+        if look and look.FILL then
+            t:SetTexture(look.FILL)
+            t:SetVertexColor(color[1], color[2], color[3], alpha or 1)
+        else
+            t:SetColorTexture(color[1], color[2], color[3], alpha or 1)
+        end
         t:Hide()
         return t
     end
@@ -538,11 +565,16 @@ function XP.build()
     bar.fill = tex("ARTWORK", 3, COLOR.fill, 1)
     bar.rested = tex("ARTWORK", 4, COLOR.rested, 0.95)
 
-    for i = 1, 9 do
-        local d = bar:CreateTexture(nil, "OVERLAY", nil, 1)
-        d:SetColorTexture(0, 0, 0, 0.45)
-        d:SetSize(1, BAR_H)
-        d:SetPoint("TOPLEFT", bar, "TOPLEFT", floor(BAR_W * i / 10), 0)
+    if look and look.Segments then
+        bar.segments = look.Segments(bar, 10, "OVERLAY", 1)
+        bar.segments:Place(BAR_W, BAR_H)
+    else
+        for i = 1, 9 do
+            local d = bar:CreateTexture(nil, "OVERLAY", nil, 1)
+            d:SetColorTexture(0, 0, 0, 0.45)
+            d:SetSize(1, BAR_H)
+            d:SetPoint("TOPLEFT", bar, "TOPLEFT", floor(BAR_W * i / 10), 0)
+        end
     end
     bar.spark = bar:CreateTexture(nil, "OVERLAY", nil, 3)
     bar.spark:SetColorTexture(1, 1, 1, 0.9)
@@ -565,16 +597,21 @@ function XP.build()
     a:SetDuration(0.9)
     bar.pulse = pulse
 
-    f.bottom = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.bottom:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 5)
     f.bottomRight = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.bottomRight:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 5)
     f.bottomRight:SetJustifyH("RIGHT")
+    f.bottom = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.bottom:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 5)
+    f.bottom:SetPoint("RIGHT", f.bottomRight, "LEFT", -6, 0)
+    f.bottom:SetJustifyH("LEFT")
     for _, fs in ipairs({ f.top, f.topRight, f.bottom, f.bottomRight }) do
         if fs.SetWordWrap then fs:SetWordWrap(false) end
+        if fs.SetMaxLines then fs:SetMaxLines(1) end
+        if look and look.Text then look.Text(fs, "outline") end
     end
 
     local float = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    if look and look.Text then look.Text(float, "outline") end
     float:SetPoint("BOTTOM", bar, "TOPLEFT", 0, 0)
     float:SetAlpha(0)
     local rise = float:CreateAnimationGroup()
@@ -599,8 +636,17 @@ function XP.build()
         rise:Play()
     end
 
-    f:SetScript("OnUpdate", function(self, elapsed)
-        if state.maxv <= 0 then return end
+    local function applyFill(d)
+        state.disp = d
+        setSpan(bar.fill, 0, d)
+        bar.spark:ClearAllPoints()
+        bar.spark:SetPoint("CENTER", bar, "LEFT", max(1, d * BAR_W), 0)
+    end
+    local function animateFill(self, elapsed)
+        if state.maxv <= 0 then
+            self:SetScript("OnUpdate", nil)
+            return
+        end
         local target = max(0, min(1, state.cur / state.maxv))
         local d = state.disp
         if not d or target < d - 0.0005 then
@@ -608,13 +654,28 @@ function XP.build()
         elseif d < target then
             d = min(target, d + max(0.002, (target - d) * min(1, elapsed * 5)))
         end
-        if d ~= state.disp then
-            state.disp = d
-            setSpan(bar.fill, 0, d)
-            bar.spark:ClearAllPoints()
-            bar.spark:SetPoint("CENTER", bar, "LEFT", max(1, d * BAR_W), 0)
+        if d ~= state.disp then applyFill(d) end
+        if d >= target - 0.0001 then
+            if d ~= target then applyFill(target) end
+            self:SetScript("OnUpdate", nil)
         end
-    end)
+    end
+    f.syncFill = function(self)
+        if state.maxv <= 0 then
+            self:SetScript("OnUpdate", nil)
+            return
+        end
+        local target = max(0, min(1, state.cur / state.maxv))
+        local d = state.disp
+        if not d or target < d - 0.0005 then
+            applyFill(target)
+            self:SetScript("OnUpdate", nil)
+        elseif d < target then
+            self:SetScript("OnUpdate", animateFill)
+        else
+            self:SetScript("OnUpdate", nil)
+        end
+    end
 
     f:SetScript("OnDragStart", function(self)
 
@@ -661,10 +722,12 @@ function XP.build()
     end)
     f:SetScript("OnEnter", function(self)
         self.hovered = true
+        if self.lookRim and self.lookRim.SetLit then self.lookRim:SetLit(true) end
         addTooltip(self)
     end)
     f:SetScript("OnLeave", function(self)
         self.hovered = nil
+        if self.lookRim and self.lookRim.SetLit then self.lookRim:SetLit(false) end
         if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
 
@@ -674,8 +737,27 @@ function XP.build()
     return f
 end
 
+local driver
+
+local function syncDriverActive()
+    if not driver then return end
+    if state.level > 0 and not state.atMax and char ~= nil then
+        if not driver:IsShown() then driver:Show() end
+    else
+        if driver:IsShown() then driver:Hide() end
+    end
+end
+
+local function setTextIfChanged(fs, cacheKey, f, text)
+    if f[cacheKey] ~= text then
+        f[cacheKey] = text
+        fs:SetText(text)
+    end
+end
+
 function XP.update()
     local saved = db()
+    syncDriverActive()
     local show = saved.xpWindow ~= false and state.level > 0 and not state.atMax and char ~= nil
     if not show then
         if frame then frame:Hide() end
@@ -687,34 +769,45 @@ function XP.update()
     local remaining = max(0, maxv - cur)
     local curFrac = cur / maxv
 
-    f.top:SetText(format(ns:L("XP_LEVEL"), state.level) .. "  |cffffffff" .. pctOf(cur) .. "|r")
-    local parts = {}
-    if t.done > 0 then parts[#parts + 1] = "|cff" .. HEX.done .. format(ns:L("XP_TURNIN"), pctOf(t.done)) .. "|r" end
-    if state.rested > 0 then parts[#parts + 1] = "|cff" .. HEX.rested .. format(ns:L("XP_RESTED"), pctOf(state.rested)) .. "|r" end
-    f.topRight:SetText(table.concat(parts, "  "))
+    setTextIfChanged(f.top, "_top", f, format(ns:L("XP_LEVEL"), state.level) .. "  |cffffffff" .. pctOf(cur) .. "|r")
+    local topRight = ""
+    if t.done > 0 and state.rested > 0 then
+        topRight = "|cff" .. HEX.done .. format(ns:L("XP_TURNIN"), pctOf(t.done)) .. "|r  |cff" .. HEX.rested .. format(ns:L("XP_RESTED"), pctOf(state.rested)) .. "|r"
+    elseif t.done > 0 then
+        topRight = "|cff" .. HEX.done .. format(ns:L("XP_TURNIN"), pctOf(t.done)) .. "|r"
+    elseif state.rested > 0 then
+        topRight = "|cff" .. HEX.rested .. format(ns:L("XP_RESTED"), pctOf(state.rested)) .. "|r"
+    end
+    setTextIfChanged(f.topRight, "_topRight", f, topRight)
 
     local r15, rs = XP.rates()
     local rate = r15 or rs
+    local bottomText
     if rate and rate > 0 then
-        f.bottom:SetText(format(ns:L("XP_PER_HOUR"), fmtNum(rate)) .. " · " .. format(ns:L("XP_ETA"), fmtDuration(remaining / rate * 3600)))
+        bottomText = format(ns:L("XP_PER_HOUR"), fmtNum(rate)) .. " · " .. format(ns:L("XP_ETA"), fmtDuration(remaining / rate * 3600))
     else
-        f.bottom:SetText("|cff" .. HEX.muted .. ns:L("XP_WAIT") .. "|r")
+        bottomText = "|cff" .. HEX.muted .. ns:L("XP_WAIT") .. "|r"
     end
+    setTextIfChanged(f.bottom, "_bottom", f, bottomText)
     local perKill = XP.perKill()
-    f.bottomRight:SetText(format(ns:L("XP_KILLS"), killsFor(remaining, perKill, state.rested)))
+    setTextIfChanged(f.bottomRight, "_bottomRight", f, format(ns:L("XP_KILLS"), killsFor(remaining, perKill, state.rested)))
 
     local bar = f.bar
-    local doneTo = curFrac + t.done / maxv
-    setSpan(bar.done, curFrac, doneTo)
-    setSpan(bar.open, min(1, doneTo), doneTo + t.open / maxv, "top")
-    setSpan(bar.rested, curFrac, curFrac + state.rested / maxv, "bottom")
-    if t.done > 0 and doneTo < 1 then
-        bar.landing:ClearAllPoints()
-        bar.landing:SetPoint("CENTER", bar, "LEFT", doneTo * BAR_W, 0)
-        bar.landing:Show()
-    else
-        bar.landing:Hide()
+    if bar._cur ~= cur or bar._maxv ~= maxv or bar._done ~= t.done or bar._open ~= t.open or bar._rested ~= state.rested then
+        bar._cur, bar._maxv, bar._done, bar._open, bar._rested = cur, maxv, t.done, t.open, state.rested
+        local doneTo = curFrac + t.done / maxv
+        setSpan(bar.done, curFrac, doneTo)
+        setSpan(bar.open, min(1, doneTo), doneTo + t.open / maxv, "top")
+        setSpan(bar.rested, curFrac, curFrac + state.rested / maxv, "bottom")
+        if t.done > 0 and doneTo < 1 then
+            bar.landing:ClearAllPoints()
+            bar.landing:SetPoint("CENTER", bar, "LEFT", doneTo * BAR_W, 0)
+            bar.landing:Show()
+        else
+            bar.landing:Hide()
+        end
     end
+    if f.syncFill then f:syncFill() end
     local ready = remaining > 0 and t.done >= remaining
     if ready then
         if not bar.glow:IsShown() then
@@ -730,7 +823,7 @@ function XP.update()
         bar.pulse:Stop()
         bar.glow:Hide()
     end
-    f:Show()
+    if not f:IsShown() then f:Show() end
     if f.hovered then addTooltip(f) end
 end
 
@@ -760,7 +853,8 @@ local function queueQuests()
     if C_Timer and C_Timer.After then C_Timer.After(0.5, run) else run() end
 end
 
-local driver = CreateFrame("Frame")
+driver = CreateFrame("Frame")
+driver:Hide()
 local events = {
     PLAYER_ENTERING_WORLD = function()
         if not char then char = loadCharacter() end

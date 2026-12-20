@@ -50,26 +50,43 @@ local function questPartnerKey()
     return nil
 end
 
-local ownByKey, ownData, ownCount
+local ownByKind, ownData, ownCount
+
+local function hasSpawns(e)
+    if type(e) ~= "table" then return false end
+    local v4 = rawget(e, 4)
+    if type(v4) == "number" then return v4 > 0 end
+    if type(v4) == "string" then return v4 ~= "" end
+    local ps = rawget(e, "packedSpawns")
+    if type(ps) == "string" then return ps ~= "" end
+    local sp = rawget(e, "spawns")
+    return type(sp) == "table" and #sp > 0
+end
 
 local function ownEntry(kind, id)
-    if not ownByKey then
+    if kind ~= "npc" and kind ~= "object" then return nil end
+    local entityIdx = ns.MapEntityIndex and ns.MapEntityIndex()
+    if type(entityIdx) == "table" and type(entityIdx[kind]) == "table" then
+        local e = entityIdx[kind][id]
+        return hasSpawns(e) and e or nil
+    end
+    if not ownByKind then
         if not (ns.HasMapFinder and ns.HasMapFinder()) then return nil end
-        ownByKey, ownData, ownCount = {}, ns.MapData(), 0
+        ownByKind, ownData, ownCount = { npc = {}, object = {} }, ns.MapData(), 0
     end
     local n = #ownData
     if n > ownCount then
         for i = ownCount + 1, n do
             local e = ownData[i]
-            if type(e) == "table" and (e.kind == "npc" or e.kind == "object") and e.id and type(e.spawns) == "table"
-                and #e.spawns > 0 then
-                local key = e.kind .. ":" .. e.id
-                ownByKey[key] = ownByKey[key] or e
+            local ek = type(e) == "table" and e.kind
+            local bucket = (ek == "npc" or ek == "object") and ownByKind[ek]
+            if bucket and e.id and not bucket[e.id] and hasSpawns(e) then
+                bucket[e.id] = e
             end
         end
         ownCount = n
     end
-    return ownByKey[kind .. ":" .. id]
+    return ownByKind[kind][id]
 end
 
 local function entryFor(kind, id)
@@ -210,19 +227,22 @@ local pendingTurnIn
 local eventState = {}
 
 local function onQuestComplete()
-    local questID = type(GetQuestID) == "function" and tonumber(GetQuestID()) or nil
-    if not questID or isSecret(questID) or questID <= 0 then pendingTurnIn = nil return end
+    local rawID = type(GetQuestID) == "function" and GetQuestID() or nil
+    if rawID == nil or isSecret(rawID) then pendingTurnIn = nil return end
+    local questID = tonumber(rawID)
+    if not questID or questID <= 0 then pendingTurnIn = nil return end
     local key = questPartnerKey()
 
     if not key then pendingTurnIn = nil return end
     pendingTurnIn = { questID = questID, key = key, spot = playerSpot() }
 end
 
-local function onQuestTurnedIn(questID)
-    questID = tonumber(questID)
+local function onQuestTurnedIn(rawID)
     local pending = pendingTurnIn
     pendingTurnIn = nil
-    if not questID or isSecret(questID) or not pending or pending.questID ~= questID then return end
+    if rawID == nil or isSecret(rawID) then return end
+    local questID = tonumber(rawID)
+    if not questID or not pending or pending.questID ~= questID then return end
     local enders = store("questEnders")
     if not enders then return end
     enders[questID] = { key = pending.key, spot = pending.spot }

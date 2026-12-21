@@ -69,6 +69,9 @@ ns.DEFAULTS = {
     xpDingAlert = true,
     xpLevelSummary = true,
     xpChars = {},
+    hcSoloAlert = true,
+    hcDoneElites = {},
+    bgTimerBar = true,
 
     questShareData = true,
     questShareChannel = true,

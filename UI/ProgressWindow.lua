@@ -1020,6 +1020,17 @@ local function makeSectionRow(parent)
     row.miniBtn:SetFrameLevel(rowLvl + 3)
     setSize(row.miniBtn.label, 11)
     setSingleLine(row.miniBtn.label)
+    row.miniBtn:HookScript("OnEnter", function(self)
+        if self.actionTip and self.actionTip ~= "" and GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(self.label and self.label:GetText() or "", gold[1], gold[2], gold[3])
+            GameTooltip:AddLine(self.actionTip, white[1], white[2], white[3], true)
+            GameTooltip:Show()
+        end
+    end)
+    row.miniBtn:HookScript("OnLeave", function(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
     row.miniBtn:Hide()
 
     row:SetScript("OnEnter", function(self)
@@ -1107,9 +1118,10 @@ local function drawRowsSection(card, width, section)
         local hasAction = entry.actionLabel and entry.actionLabel ~= "" and type(entry.onAction) == "function"
         row.miniBtn:SetShown(hasAction == true)
         row.miniBtn.onAction = hasAction and entry.onAction or nil
+        row.miniBtn.actionTip = hasAction and entry.actionTip or nil
         if hasAction then
             setToneButton(row.miniBtn, entry.actionLabel, entry.actionTone or "default", false)
-            local bw = fitButtonWidth(row.miniBtn, 46, 86, 16)
+            local bw = fitButtonWidth(row.miniBtn, 54, 112, 16)
             row.miniBtn:ClearAllPoints()
             row.miniBtn:SetPoint("RIGHT", row, "RIGHT", -rightReserved, 0)
             rightReserved = rightReserved + bw + 6
@@ -1156,6 +1168,7 @@ local function drawRowsSection(card, width, section)
         row.toggleBossKey = nil
         row.itemBtn.itemID = nil
         row.miniBtn.onAction = nil
+        row.miniBtn.actionTip = nil
     end
     local h = math.max(46, offset + 7)
     card:SetHeight(h)
@@ -2210,14 +2223,15 @@ local function createPanel()
     frame:Hide()
     frame:SetSize(WIDTH, HEIGHT)
     frame:SetPoint("CENTER")
-    frame:SetFrameStrata("DIALOG")
-    frame:SetClampedToScreen(true)
+    frame:SetFrameStrata("HIGH")
+    frame:SetClampedToScreen(false)
     frame:SetMovable(true)
     frame:EnableMouse(true)
     UI:ApplySurface(frame, surface, border)
     if ns.Skin then ns.Skin.Window(frame) end
     local look = rawget(_G, "BayzUILook")
     if look and look.WindowRim then look.WindowRim(frame, gold) end
+    if look and look.ManageWindow then look.ManageWindow(frame) end
     ns.GamePad.KeepOnScreen(frame)
 
     local header = CreateFrame("Frame", nil, frame, "BackdropTemplate")

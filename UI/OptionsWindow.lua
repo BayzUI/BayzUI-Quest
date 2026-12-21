@@ -333,6 +333,12 @@ local function ensureWindow()
                             toggleRow("xpLevelSummary", "OPT_XP_LEVEL_SUMMARY", true, function()
                                 if ns.XP and ns.XP.update then pcall(ns.XP.update) end
                             end),
+                            toggleRow("hcSoloAlert", "OPT_HC_SOLO_ALERT", true, function()
+                                if ns.HardcoreAlert and ns.HardcoreAlert.Refresh then pcall(ns.HardcoreAlert.Refresh) end
+                            end, { tip = function() return ns:L("TIP_HC_SOLO_ALERT") end }),
+                            toggleRow("bgTimerBar", "OPT_BG_TIMER_BAR", true, function()
+                                if ns.BattlegroundTimer and ns.BattlegroundTimer.RefreshUI then pcall(ns.BattlegroundTimer.RefreshUI) end
+                            end, { tip = function() return ns:L("TIP_BG_TIMER_BAR") end }),
                         },
                     },
                     {
@@ -347,6 +353,8 @@ local function ensureWindow()
                                 run = function(w)
                                     ns:InitializeDatabase().settingsPoint = nil
                                     if ns.ResetQuestTrackerPosition then ns:ResetQuestTrackerPosition(false) end
+                                    if ns.HardcoreAlert and ns.HardcoreAlert.ResetPosition then ns.HardcoreAlert.ResetPosition() end
+                                    if ns.BattlegroundTimer and ns.BattlegroundTimer.ResetPosition then ns.BattlegroundTimer.ResetPosition() end
                                     if w then w:ResetPlace() end
                                 end },
                             { kind = "action", key = "resetDefaults", tone = "red",
@@ -402,6 +410,8 @@ function ns:ResetToDefaults()
         self:UpdateTodayLauncher()
     end
     savedDB.xpPos, savedDB.xpScale = nil, nil
+    if self.HardcoreAlert and self.HardcoreAlert.ResetPosition then self.HardcoreAlert.ResetPosition() end
+    if self.BattlegroundTimer and self.BattlegroundTimer.ResetPosition then self.BattlegroundTimer.ResetPosition() end
     if self.XP then
         if self.XP.applyPosition then pcall(self.XP.applyPosition) end
         if self.XP.update then pcall(self.XP.update) end
@@ -468,6 +478,10 @@ SlashCmdList["BAYZUIQUEST"] = function(msg)
         if ns.XP and ns.XP.report then ns.XP.report() end
     elseif cmd == "xp reset" or cmd == "경험치 초기화" then
         if ns.XP and ns.XP.resetSession then ns.XP.resetSession() end
+    elseif cmd == "hc" or cmd == "하드코어" then
+        if ns.HardcoreAlert and ns.HardcoreAlert.TogglePreview then ns.HardcoreAlert.TogglePreview() end
+    elseif cmd == "bg" or cmd == "전장타이머" then
+        if ns.BattlegroundTimer and ns.BattlegroundTimer.TogglePreview then ns.BattlegroundTimer.TogglePreview() end
     elseif cmd == "help" or cmd == "?" or cmd == "도움말" then
         ns:PrintMsg(ns:L("MSG_HELP"))
     else

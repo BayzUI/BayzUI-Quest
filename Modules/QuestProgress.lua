@@ -1589,20 +1589,22 @@ local function winterVeilState()
 end
 
 local function evalWinterQuest(entry)
+    local hasExplicitDone = type(entry.done) == "table" and #entry.done > 0
     for _, qid in ipairs(entry.done or {}) do
         if done(qid) then return qid, "DONE" end
     end
-    local activeID, turnInID, doneID
+    local activeID, turnInID, doneID, nextAcceptID
     for _, qid in ipairs(entry.any) do
         local st = questState(qid)
         if st == "TURN_IN" then turnInID = turnInID or qid
         elseif st == "ACTIVE" then activeID = activeID or qid
-        elseif st == "DONE" then doneID = doneID or qid end
+        elseif st == "DONE" then doneID = doneID or qid
+        elseif not nextAcceptID then nextAcceptID = qid end
     end
     if turnInID then return turnInID, "TURN_IN" end
     if activeID then return activeID, "ACTIVE" end
-    if doneID then return doneID, "DONE" end
-    return entry.any[1], "ACCEPT"
+    if not hasExplicitDone and doneID then return doneID, "DONE" end
+    return nextAcceptID or entry.any[1], "ACCEPT"
 end
 
 function P.WinterVeil()
@@ -3883,7 +3885,7 @@ local function kpi(label, value, tone)
     return { label = label, value = tostring(value), tone = tone or "BLUE" }
 end
 
-local function mkRow(title, sub, badge, badgeTone, ready, itemID, actionLabel, onAction)
+local function mkRow(title, sub, badge, badgeTone, ready, itemID, actionLabel, onAction, actionTone, actionTip)
     return {
         title = title,
         sub = sub,
@@ -3893,6 +3895,8 @@ local function mkRow(title, sub, badge, badgeTone, ready, itemID, actionLabel, o
         itemID = itemID,
         actionLabel = actionLabel,
         onAction = onAction,
+        actionTone = actionTone,
+        actionTip = actionTip,
     }
 end
 
@@ -4261,6 +4265,30 @@ local function makePinAction(coords, label)
     end
 end
 
+local function makeQuestPinAction(qid, label, fallbackCoords, turnIn, actionText)
+    local pt = qid and questPoint(qid, turnIn) or nil
+    if not pt and qid and turnIn then pt = questPoint(qid, false) end
+    local coords = pt and { pt.mapID, pt.x, pt.y } or fallbackCoords
+    if type(coords) ~= "table" or not coords[1] or not coords[2] or not coords[3] then
+        return nil, nil, nil
+    end
+    local pinLabel = (pt and pt.label) or label
+    local tip = localized("클릭: 퀘스트 위치 지도 핀 & 화살표 안내", "Click: Pin quest location on map & show arrow")
+    if pt and pt.label and pt.label ~= "" then
+        tip = pt.label .. "\n" .. tip
+    end
+    return actionText or localized("지도", "Map"), function()
+        local ok, msg = pinCoords(coords, pinLabel)
+        return ok, msg
+    end, tip
+end
+
+local function questActionTone(st)
+    if st == "TURN_IN" then return "green" end
+    if st == "ACTIVE" then return "gold" end
+    return "blue"
+end
+
 local function makeGFAction(gfKey, name)
     if not gfKey or not hasGroupFinder() then return nil, nil end
     return localized("파티", "LFG"), function()
@@ -4606,7 +4634,12 @@ function P.DetailSections(goal, currentMode)
             local locked = lv > 0 and lv < entry.min
             local badge = isDone and L("DONE") or (inProg and L("ACTIVE") or (locked and ("Lv." .. entry.min) or L("READY")))
             local bTone = isDone and "GREEN" or (inProg and "GOLD" or (locked and "MUTED" or "BLUE"))
-            rows[#rows + 1] = mkRow(localized(entry.ko, entry.en), "Lv." .. entry.min .. "+", badge, bTone, isDone)
+            local aLbl, aFn, aTip, aTone
+            if not isDone and not locked and type(entry.quests) == "table" and entry.quests[1] then
+                aLbl, aFn, aTip = makeQuestPinAction(entry.quests[1], localized(entry.ko, entry.en), nil, false, badge)
+                aTone = inProg and "gold" or "blue"
+            end
+            rows[#rows + 1] = mkRow(localized(entry.ko, entry.en), "Lv." .. entry.min .. "+", aFn and nil or badge, bTone, isDone, nil, aLbl, aFn, aTone, aTip)
         end
         out[#out + 1] = mkSection(localized("직업 핵심 마일스톤", "Class Milestones"), "GOLD", rows)
         return out
@@ -4627,7 +4660,12 @@ function P.DetailSections(goal, currentMode)
             for i, st in ipairs(stages) do
                 local badge = st.done and L("DONE") or (goal.quest == st.id and P.StatusLabel(st.state) or L("PENDING"))
                 local bTone = st.done and "GREEN" or (goal.quest == st.id and "GOLD" or "MUTED")
-                sRows[#sRows + 1] = mkRow(i .. ". " .. localized(st.ko, st.en), nil, badge, bTone, st.done)
+                local aLbl, aFn, aTip, aTone
+                if not st.done and goal.quest == st.id then
+                    aLbl, aFn, aTip = makeQuestPinAction(st.id, localized(st.ko, st.en), { hub[1], hub[2], hub[3] }, st.state == "TURN_IN", badge)
+                    aTone = questActionTone(st.state)
+                end
+                sRows[#sRows + 1] = mkRow(i .. ". " .. localized(st.ko, st.en), nil, aFn and nil or badge, bTone, st.done, nil, aLbl, aFn, aTone, aTip)
             end
             out[#out + 1] = mkSection(localized("업그레이드 단계", "Upgrade Stages"), "BLUE", sRows)
         elseif mode == "PREPARE" then
@@ -4657,7 +4695,11 @@ function P.DetailSections(goal, currentMode)
                     rows[#rows + 1] = mkRow(localized(entry[2], entry[3]), itemName(entry[1]), math.min(cur, req) .. "/" .. req, ready and "GREEN" or "BLUE", ready, entry[1])
                 end
             else
-                rows[#rows + 1] = mkRow(goal.lines[1] or L("WEEKLY_CHECK"), L("WEEKLY_REWARD"), P.StatusLabel(goal.state), stateTone(goal.state))
+                local wLbl, wFn, wTip
+                if goal.state ~= "DONE" then
+                    wLbl, wFn, wTip = makeQuestPinAction(nil, L("WEEKLY_LOCATION"), data.undermine.vendorMap, false, P.StatusLabel(goal.state))
+                end
+                rows[#rows + 1] = mkRow(goal.lines[1] or L("WEEKLY_CHECK"), L("WEEKLY_REWARD"), wFn and nil or P.StatusLabel(goal.state), stateTone(goal.state), nil, nil, wLbl, wFn, questActionTone(goal.state), wTip)
             end
             rows[#rows + 1] = mkRow(L("WEEKLY_LOCATION"), goal.reset and goal.reset.remaining or nil, nil, "BLUE", nil, nil, mapLbl, mapFn)
             out[#out + 1] = mkSection(localized("이번 주 무법항 주간", "Booty Bay Weekly"), "GOLD", rows)
@@ -4688,11 +4730,18 @@ function P.DetailSections(goal, currentMode)
     if key == "winterveil" and mode == "PROCEED" then
         local info = data.winterveil
         local hub = info.hubs[side] or info.hubs.Horde
-        local hLbl, hFn = makePinAction({ hub[1], hub[2], hub[3] }, L(hub[4]))
+        local hubCoords = { hub[1], hub[2], hub[3] }
+        local hLbl, hFn = makePinAction(hubCoords, L(hub[4]))
         local rows = {}
         for _, q in ipairs(info.quests[side] or info.quests.Horde) do
-            local _, st = evalWinterQuest(q)
-            rows[#rows + 1] = mkRow(localized(q.ko, q.en), "Lv." .. q.min .. "+", P.StatusLabel(st), stateTone(st), st == "DONE")
+            local qid, st = evalWinterQuest(q)
+            local qTitle = localized(q.ko, q.en)
+            local aLbl, aFn, aTip, aTone
+            if st ~= "DONE" then
+                aLbl, aFn, aTip = makeQuestPinAction(qid, qTitle, hubCoords, st == "TURN_IN", P.StatusLabel(st))
+                aTone = questActionTone(st)
+            end
+            rows[#rows + 1] = mkRow(qTitle, "Lv." .. q.min .. "+", aFn and nil or P.StatusLabel(st), stateTone(st), st == "DONE", nil, aLbl, aFn, aTone, aTip)
         end
         rows[#rows + 1] = mkRow(L(hub[4]), sup.giftsOpen and (sup.giftDone and localized("트리 선물 수령 완료", "Gifts opened") or L("WINTERVEIL_GIFTS_OPEN")) or L("WINTERVEIL_GIFTS_SOON"),
             sup.giftDone and L("DONE") or nil, sup.giftsOpen and not sup.giftDone and "GOLD" or "BLUE", sup.giftDone, nil, hLbl, hFn)

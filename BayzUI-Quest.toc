@@ -52,6 +52,8 @@ Modules\QuestSources.lua
 Modules\DataShare.lua
 Modules\QuestLogPins.lua
 Modules\QuestObjectivePins.lua
+Modules\HardcoreAlert.lua
+Modules\BattlegroundTimer.lua
 UI\QuestTracker.lua
 UI\ExperienceBar.lua
 UI\ProgressWindow.lua

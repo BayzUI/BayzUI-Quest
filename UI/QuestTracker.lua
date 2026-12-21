@@ -1804,9 +1804,9 @@ end
 do
     local RADAR_RADIUS = 300
     local RADAR_MAX_LINES = 3
-    local MOVE_DIST_SQ = 25 * 25
-    local MOVE_MIN_SQ = 2 * 2
-    local MOVE_INTERVAL = 2.0
+    local MOVE_DIST_SQ = 35 * 35
+    local MOVE_MIN_SQ = 12 * 12
+    local MOVE_INTERVAL = 3.0
     local FLIGHT_MIN_YARDS = 400
     local DIST_HEX = "|cff8fa6b8"
 
@@ -2454,6 +2454,7 @@ do
     end
 
     function ObjectiveTrackerController.checkMovementRefresh(force)
+        if not force and InCombatLockdown and InCombatLockdown() then return false end
         if not (trackerFrame and trackerFrame:IsShown()) then return false end
         local savedDB = ns:InitializeDatabase()
         if savedDB.enableTracker == false or savedDB.trackerExpanded == false then return false end
@@ -3807,11 +3808,14 @@ function ns:UpdateQuestTracker()
     ObjectiveTrackerController.refreshQuestOverlay()
 end
 
+local pendingCombatTrackerRefresh = false
+
 function ns:ScheduleTrackerUpdate()
     if refreshPending then return end
     refreshPending = true
+    local delay = (InCombatLockdown and InCombatLockdown()) and 0.5 or 0.08
     if C_Timer and type(C_Timer.After) == "function" then
-        C_Timer.After(0.08, function()
+        C_Timer.After(delay, function()
             refreshPending = false
             ns:UpdateQuestTracker()
         end)
@@ -3871,6 +3875,14 @@ trackerEvents:SetScript("OnEvent", function(_, event, arg1, arg2)
             pendingPersistTrackerPos = false
             ObjectiveTrackerController.persistTrackerPosition()
         end
+        if pendingCombatTrackerRefresh then
+            pendingCombatTrackerRefresh = false
+            ns:ScheduleTrackerUpdate()
+        end
+    end
+    if event == "BAG_UPDATE_DELAYED" and InCombatLockdown and InCombatLockdown() then
+        pendingCombatTrackerRefresh = true
+        return
     end
     if event == "PLAYER_STARTED_MOVING" then
         ObjectiveTrackerController.startMoveWatch()

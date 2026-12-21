@@ -1768,11 +1768,20 @@ function QuestObjectivePins.refreshAll()
 end
 
 local queued = false
+local combatDeferredRefresh = false
 local function queueRefresh()
+    if InCombatLockdown and InCombatLockdown() then
+        combatDeferredRefresh = true
+        return
+    end
     if queued or not (C_Timer and C_Timer.After) then return end
     queued = true
     C_Timer.After(0.3, function()
         queued = false
+        if InCombatLockdown and InCombatLockdown() then
+            combatDeferredRefresh = true
+            return
+        end
         QuestObjectivePins.refreshAll()
     end)
 end
@@ -1927,7 +1936,7 @@ end
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE",
     "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "LOOT_OPENED",
-    "BAG_UPDATE_DELAYED", "CVAR_UPDATE" }) do
+    "BAG_UPDATE_DELAYED", "CVAR_UPDATE", "PLAYER_REGEN_ENABLED" }) do
     pcall(events.RegisterEvent, events, event)
 end
 
@@ -2064,7 +2073,39 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
     end)
 end
 
+local function hasActiveItemObjective()
+    for i = 1, #quests do
+        local objs = quests[i].objectives
+        if objs then
+            for j = 1, #objs do
+                local o = objs[j]
+                if o and not o.finished and o.type == "item" then return true end
+            end
+        end
+    end
+    return false
+end
+
+local minimapQueued = false
+local function queueMinimapOnly()
+    if queued or minimapQueued or not (C_Timer and C_Timer.After) then return end
+    minimapQueued = true
+    C_Timer.After(0.25, function()
+        minimapQueued = false
+        if queued then return end
+        QuestObjectivePins.refreshWorld()
+        QuestObjectivePins.rebuildMinimapPoints()
+    end)
+end
+
 events:SetScript("OnEvent", function(_, event, arg1)
+    if event == "PLAYER_REGEN_ENABLED" then
+        if combatDeferredRefresh then
+            combatDeferredRefresh = false
+            queueRefresh()
+        end
+        return
+    end
     if event == "CVAR_UPDATE" then
         if arg1 == "rotateMinimap" or arg1 == "ROTATE_MINIMAP" or arg1 == nil then
             refreshRotateMinimap()
@@ -2079,6 +2120,22 @@ events:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 == "Blizzard_WorldMap" then installMapHooks() end
         return
+    end
+    if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA" then
+        if #quests > 0 then
+            local fnMap = C_Map and C_Map.GetBestMapForUnit
+            if fnMap then
+                local okM, curMap = pcall(fnMap, "player")
+                if okM and type(curMap) == "number" and not isSecret(curMap) and curMap == miniMapID then
+                    return
+                end
+            end
+            queueMinimapOnly()
+            return
+        end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if InCombatLockdown and InCombatLockdown() then return end
+        if #quests > 0 and not hasActiveItemObjective() then return end
     end
     if event == "PLAYER_LOGIN" then installMapHooks() end
     queueRefresh()

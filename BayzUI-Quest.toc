@@ -23,7 +23,7 @@
 ## X-Credits: Classic-DB (CMaNGOS, GPL-3.0)
 ## X-Website: https://github.com/BayzUI/BayzUI-Quest
 ## Author: BayzUI
-## Version: 1.0.3
+## Version: 1.0.4
 ## Category: BayzUI
 ## X-Donate: https://buymeacoffee.com/qqhrqqhr2
 ## IconTexture: Interface\AddOns\BayzUI-Quest\Media\Icon

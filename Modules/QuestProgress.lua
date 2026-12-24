@@ -61,14 +61,21 @@ local function questTitle(id)
 end
 
 local requestedItems = {}
+local function clientLocale()
+    local locale = GetLocale and GetLocale() or "enUS"
+    return locale == "enGB" and "enUS" or locale == "esMX" and "esES" or locale
+end
+
 local function itemName(id)
-    local name = mapName("item", id) or text(call(C_Item and C_Item.GetItemNameByID, id))
-    if name then return name end
-    if not requestedItems[id] then
+    local active = ns:GetActiveLocaleCode()
+    local live = text(call(C_Item and C_Item.GetItemNameByID, id))
+    if not live and not requestedItems[id] then
         requestedItems[id] = true
         call(C_Item and C_Item.RequestLoadItemDataByID, id)
     end
-    return "#" .. tostring(id)
+    if live and active == clientLocale() then return live end
+    local embedded = ns.ItemNames and ns.ItemNames[active]
+    return mapName("item", id) or (embedded and text(embedded[id])) or live or "#" .. tostring(id)
 end
 
 local function itemCount(id, bank)
@@ -999,6 +1006,86 @@ function P.RequestRaidInfo()
     call(RequestRaidInfo)
 end
 
+local CAMP_BUFF_GROUPS = {
+    { spells = { [1255250] = true, [1307229] = true, [1307243] = true, [1307397] = true }, names = { "캠핑 의자", "camp chair", "현장 안내서", "덫사냥꾼의 작업대" }, classSpells = { [24907] = true, [17007] = true, [24932] = true } },
+    { spells = { [1255260] = true, [1307234] = true, [1307223] = true, [1307176] = true }, names = { "마력 깃든 류트", "enchanted lute", "비전 수거기", "비전 가열로" }, classSpells = { [1126] = true, [5232] = true, [6756] = true, [5234] = true, [8907] = true, [9884] = true, [9885] = true, [21849] = true, [21850] = true } },
+    { spells = { [1255249] = true, [1307239] = true, [1307240] = true, [1307255] = true, [1307393] = true }, names = { "진영 깃발", "faction banner", "물레", "베틀" }, classSpells = { [14752] = true, [14818] = true, [14819] = true, [27841] = true, [27681] = true } },
+    { spells = { [1255255] = true, [1307244] = true, [1307396] = true, [1307265] = true }, names = { "응급치료 도구", "first aid kit", "독소 연구대", "역병 의사의 실험실" }, classSpells = { [1243] = true, [1244] = true, [1245] = true, [2791] = true, [10937] = true, [10938] = true, [21562] = true, [21564] = true } },
+    { spells = { [1255254] = true, [1307245] = true, [1307246] = true, [1307247] = true }, names = { "생선 그릇", "fish bowl", "낚시 선반", "낚시 오두막" }, classSpells = { [20217] = true, [25898] = true } },
+    { spells = { [1255251] = true, [1307251] = true, [1307248] = true, [1307387] = true }, names = { "향기 나는 양초", "scented candle", "온실", "씨앗 교배기" }, classSpells = { [1459] = true, [1460] = true, [1461] = true, [10156] = true, [10157] = true, [23028] = true } },
+    { spells = { [1255256] = true, [1307254] = true, [1307264] = true, [1307386] = true }, names = { "자철석", "lodestone", "바위 정원", "타오르는 주조소" }, classSpells = { [19740] = true, [19834] = true, [19835] = true, [19836] = true, [19837] = true, [19838] = true, [25291] = true, [25782] = true, [25916] = true } },
+    { spells = { [1255259] = true, [1307259] = true, [1307242] = true, [1307172] = true }, names = { "마나 우물", "mana well", "발효조", "연금술 실험실" }, classSpells = { [19742] = true, [19850] = true, [19852] = true, [19853] = true, [19854] = true, [25290] = true, [25894] = true, [25918] = true } },
+    { spells = { [1255257] = true, [1307392] = true, [1307261] = true, [1307175] = true }, names = { "연마 바퀴", "grindstone", "대가의 가열로", "모루" }, classSpells = { [8076] = true, [8162] = true, [8163] = true, [10441] = true, [25362] = true } },
+}
+
+local function campAuraZero(points)
+    if type(points) ~= "table" or #points == 0 then return false end
+    local anyNum = false
+    for i = 1, #points do
+        local v = num(points[i])
+        if v ~= nil then
+            anyNum = true
+            if v ~= 0 then return false end
+        end
+    end
+    return anyNum
+end
+
+function P.CampBuffSummary()
+    local auras = {}
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 64 do
+            local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or a == nil then break end
+            if type(a) == "table" and not (type(issecretvalue) == "function" and issecretvalue(a)) then
+                auras[#auras + 1] = {
+                    spellId = num(a.spellId),
+                    name = text(a.name),
+                    zero = campAuraZero(a.points),
+                }
+            end
+        end
+    elseif type(UnitBuff) == "function" then
+        for i = 1, 64 do
+            local ok, nm, _, _, _, _, _, _, _, _, sid = pcall(UnitBuff, "player", i)
+            if not ok or nm == nil then break end
+            auras[#auras + 1] = { spellId = num(sid), name = text(nm), zero = false }
+        end
+    end
+    local activeCount, pausedCount = 0, 0
+    for _, g in ipairs(CAMP_BUFF_GROUPS) do
+        local hasCamp, isZero, hasClass = false, false, false
+        for i = 1, #auras do
+            local a = auras[i]
+            local sid, nm = a.spellId, a.name
+            if sid and g.spells[sid] then
+                hasCamp, isZero = true, a.zero
+            elseif not hasCamp and nm then
+                local low = nm:lower()
+                for j = 1, #g.names do
+                    if low:find(g.names[j]:lower(), 1, true) then
+                        hasCamp, isZero = true, a.zero
+                        break
+                    end
+                end
+            end
+            if sid and g.classSpells[sid] then hasClass = true end
+        end
+        if hasCamp then
+            if hasClass or isZero then pausedCount = pausedCount + 1 else activeCount = activeCount + 1 end
+        end
+    end
+    local line
+    if activeCount > 0 and pausedCount > 0 then
+        line = format("CAMP_STATUS_BOTH", activeCount, pausedCount)
+    elseif pausedCount > 0 then
+        line = format("CAMP_STATUS_PAUSED", pausedCount)
+    elseif activeCount > 0 then
+        line = format("CAMP_STATUS_ACTIVE", activeCount)
+    end
+    return { active = activeCount, paused = pausedCount, line = line }
+end
+
 function P.Raids()
     local now = num(call(GetServerTime))
     local playerLevel = level()
@@ -1038,6 +1125,8 @@ function P.Raids()
     if hyjalRep then
         add(lines, format("RAID_REP_LINE", text(hyjalRep.name) or localized("하이잘의 수호자", "Guardians of Hyjal"), repLabel(hyjalRep)))
     end
+    local camp = P.CampBuffSummary()
+    if camp and camp.line then add(lines, camp.line) end
     if not raidInfoLoaded and savedCount == 0 and #extras == 0 then
         add(lines, L("RAID_CHECKING"))
     end
@@ -1516,6 +1605,8 @@ function P.Specials()
     local lines = {}
     for _, l in ipairs(pendingLines) do add(lines, l) end
     for _, l in ipairs(doneLines) do add(lines, l) end
+    local camp = P.CampBuffSummary()
+    if camp and camp.line then add(lines, camp.line) end
     local state = completed >= #entries and "DONE" or (activeID and "ACTIVE" or "READY")
     return lines, activeID, state, { count = completed, total = #entries }
 end
@@ -4137,6 +4228,15 @@ function P.QuickActions(goal)
         if #actions >= 5 then return end
         actions[#actions + 1] = { id = id, label = label, tone = tone or "BLUE", kind = kind, run = run }
     end
+    -- 전투 중에는 애드온이 게임 창을 열 수 없다. 막히는 대신 이유를 알려 준다.
+    local function outOfCombat(run)
+        return function()
+            if call(InCombatLockdown) then
+                return false, ERR_NOT_IN_COMBAT or localized("전투 중에는 할 수 없습니다.", "You can't do that while in combat.")
+            end
+            return run()
+        end
+    end
 
     if key == "undermine" then
         push("crate", localized("보급품 상자", "Supply Crate"), "GOLD", function()
@@ -4215,43 +4315,43 @@ function P.QuickActions(goal)
     end
 
     if key == "pvp" then
-        push("pvp_frame", localized("전장 창", "PvP Frame"), "BLUE", function()
+        push("pvp_frame", localized("전장 창", "PvP Frame"), "BLUE", outOfCombat(function()
             if type(TogglePVPFrame) == "function" then
                 pcall(TogglePVPFrame); return false, nil
             elseif type(ToggleCharacter) == "function" then
                 pcall(ToggleCharacter, "HonorFrame"); return false, nil
             end
             return false, localized("전장 창을 열 수 없습니다.", "Could not open PvP Frame.")
-        end)
+        end))
     end
 
     if key == "favor" or key == "argent" or key == "raids" or key == "tier1" or key == "barrow" or key == "hyjal" then
-        push("rep_frame", localized("평판 창", "Reputation"), "MUTED", function()
+        push("rep_frame", localized("평판 창", "Reputation"), "MUTED", outOfCombat(function()
             if type(ToggleCharacter) == "function" then
                 pcall(ToggleCharacter, "ReputationFrame"); return false, nil
             end
             return false, localized("평판 창을 열 수 없습니다.", "Could not open Reputation.")
-        end)
+        end))
     end
 
     if key == "darkmoon" or key == "winterveil" or key == "worldbuffs" then
-        push("calendar", localized("달력", "Calendar"), "MUTED", function()
+        push("calendar", localized("달력", "Calendar"), "MUTED", outOfCombat(function()
             if C_Calendar and type(C_Calendar.OpenCalendar) == "function" then
                 pcall(C_Calendar.OpenCalendar); return false, nil
             elseif type(ToggleCalendar) == "function" then
                 pcall(ToggleCalendar); return false, nil
             end
             return false, localized("달력을 열 수 없습니다.", "Could not open Calendar.")
-        end)
+        end))
     end
 
     if #actions == 0 and (key == "chain" or key == "classquests" or key == "specials") then
-        push("quest_log", localized("퀘스트 창", "Quest Log"), "MUTED", function()
+        push("quest_log", localized("퀘스트 창", "Quest Log"), "MUTED", outOfCombat(function()
             if type(ToggleQuestLog) == "function" then
                 pcall(ToggleQuestLog); return false, nil
             end
             return false, nil
-        end)
+        end))
     end
 
     return actions

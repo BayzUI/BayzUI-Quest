@@ -1207,15 +1207,79 @@ local function lowerName(s)
     return string.lower(s)
 end
 
+function QuestLogPins.vendorList()
+    if not (ns.DB and ns.DB.questVendorItems ~= false) then return nil end
+    local share = ns.Share
+    if type(share) ~= "table" or type(share.Lookup) ~= "function" or type(share.GetVendors) ~= "function" then return nil end
+    local ok, built = pcall(share.Lookup, "vendors")
+    return ok and type(built) == "table" and built or nil
+end
+
+function QuestLogPins.addSoldQuests(gives, baseMap)
+    QuestLogPins.soldBuilt = QuestLogPins.vendorList()
+    QuestLogPins.soldAt, QuestLogPins.soldQuests = {}, {}
+    if not QuestLogPins.soldBuilt then return end
+    for itemID, row in pairs(ns.ItemQuests or {}) do
+        local ok, vendors = pcall(ns.Share.GetVendors, itemID)
+        for _, npcId in ipairs(ok and type(vendors) == "table" and vendors or {}) do
+            local questID = row[1]
+            if not (gives[npcId] and gives[npcId][questID]) then
+                setAddCow(gives, baseMap, npcId, questID)
+                QuestLogPins.soldAt[npcId] = QuestLogPins.soldAt[npcId] or {}
+                QuestLogPins.soldAt[npcId][questID] = itemID
+                QuestLogPins.soldQuests[questID] = row
+            end
+        end
+    end
+end
+
+function QuestLogPins.soldItem(npcId, questID)
+    local at = npcId and QuestLogPins.soldAt and QuestLogPins.soldAt[npcId]
+    return at and at[questID] or nil
+end
+
+function QuestLogPins.withItemLevel(questID, q)
+    local row = QuestLogPins.soldQuests and QuestLogPins.soldQuests[questID]
+    if not row or (row[2] or 0) <= 1 or (q.min and (tonumber(q.lvl) or 0) > 0) then return q end
+    local copy = {}
+    for k, v in pairs(q) do copy[k] = v end
+    copy.min = copy.min or row[2]
+    if (tonumber(copy.lvl) or 0) <= 0 then copy.lvl = row[2] end
+    return copy
+end
+
+function QuestLogPins.soldForClass(questID, me)
+    local row = QuestLogPins.soldQuests and QuestLogPins.soldQuests[questID]
+    local mask = row and row[3]
+    if not mask or not me.classBit then return true end
+    return math.floor(mask / me.classBit) % 2 == 1
+end
+
+function QuestLogPins.soldNote(npcId, questID)
+    local itemID = QuestLogPins.soldItem(npcId, questID)
+    if not itemID then return nil end
+    local item = C_Item
+    local okName, name = pcall(item and item.GetItemNameByID or function() end, itemID)
+    if not okName or isSecret(name) or type(name) ~= "string" or name == "" then name = nil end
+    local note = name and string.format(ns:L("NPC_TT_SOLD_ITEM"), name) or ns:L("NPC_TT_SOLD")
+    local okCount, count = pcall(item and item.GetItemCount or function() end, itemID)
+    if okCount and type(count) == "number" and not isSecret(count) and count > 0 then
+        note = note .. ", " .. ns:L("NPC_TT_OWNED")
+    end
+    return note
+end
+
 local function buildNpcQuests()
 
     if clearNotOfferedNotes() and npcGives and QuestLogPins.resetNpcQuests then QuestLogPins.resetNpcQuests() end
+    if npcGives and QuestLogPins.vendorList() ~= QuestLogPins.soldBuilt then QuestLogPins.resetNpcQuests() end
 
     if npcGives and not (npcBuiltWithoutIndex and questIndex) then return end
     QuestLogPins.buildIndexes()
     offerUsed = 0
     npcBuiltWithoutIndex = not questIndex
     if not questIndex then
+        QuestLogPins.soldBuilt = QuestLogPins.vendorList()
         npcGives, npcTakes, prevQuest, objGives, giverRecordSpots = {}, {}, {}, {}, {}
         return
     end
@@ -1351,6 +1415,7 @@ local function buildNpcQuests()
             end
         end
     end
+    QuestLogPins.addSoldQuests(npcGives, baseNpcMap)
 end
 
 local function questConditional(questID, npcId, me)
@@ -1761,6 +1826,7 @@ local function takeable(questID, me)
     if specialQuest(questID, q) then return nil end
     if not questForMe(questID, me) then return nil end
     if not q and not notBlocked(nil, questID) then return nil end
+    if not QuestLogPins.soldForClass(questID, me) then return nil end
     if q then
         local skill = PROFESSION_SORTS[q.sort or 0] or PROFESSION_SORTS[q.cat or 0]
         if skill and me.skills and not me.skills[skill] then return nil end
@@ -1791,9 +1857,9 @@ local function takeable(questID, me)
         local copy = {}
         for k, v in pairs(q or {}) do copy[k] = v end
         copy.needPrev = true
-        return copy
+        return QuestLogPins.withItemLevel(questID, copy)
     end
-    return q or {}
+    return QuestLogPins.withItemLevel(questID, q or {})
 end
 
 local knownSkills
@@ -1895,6 +1961,8 @@ function QuestLogPins.npcQuestLines(npcId, me, nowOnly, kind, uncapped)
             local text = (again and "? " or "! ") .. prefix .. name
             if (q.min or 0) > me.level then text = text .. " (" .. string.format(ns:L("NPC_TT_FROM_LEVEL"), q.min) .. ")" end
             if q.needRank then text = text .. " (" .. string.format(ns:L("NPC_TT_FROM_SKILL"), q.needRank) .. ")" end
+            local sold = isNpc and QuestLogPins.soldNote(npcId, questID)
+            if sold then text = text .. " |cff8fd19e(" .. sold .. ")|r" end
             if not sameName[text] then
                 sameName[text] = true
 
@@ -1984,7 +2052,8 @@ function QuestLogPins.availableNowAt(npcId)
         local q = takeable(questID, me)
         local level = q and tonumber(q.lvl) or 0
         if q and (level <= 0 or level > floorLevel)
-            and not ((q.min or 0) > me.level or q.needPrev or q.needRank) then
+            and not ((q.min or 0) > me.level or q.needPrev or q.needRank)
+            and not QuestLogPins.soldItem(npcId, questID) then
             out[#out + 1] = questID
         end
     end
@@ -2057,7 +2126,7 @@ function QuestLogPins.noteOffered(npcId, offeredIDs, offeredTitles, partial, tal
     end
 
     for questID in pairs(npcGives and npcGives[npcId] or {}) do
-        if not offeredIDs[questID] and offeredTitles[questName(questID)] then
+        if not offeredIDs[questID] and offeredTitles[questName(questID)] and not QuestLogPins.soldItem(npcId, questID) then
             if noteOwnOffer(npcId, questID, offeredState(questID), me, spot) then changed = true end
         end
     end

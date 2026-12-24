@@ -72,10 +72,10 @@ ns.ProgressData = {
             { "REAL_TRINKET", 125, "장신구", "Trinkets" },
         },
         crateDrops = {
-            { ko = "고레벨 약초 · 암흑 연꽃·얼음송이·역병초·꿈풀·은초롱이·그롬의 피", en = "High-level herbs · Black Lotus, Icecap, Plaguebloom, Dreamfoil, Mountain Silversage, Gromsblood" },
+            { ko = "고레벨 약초 · 검은 연꽃·얼음송이·역병초·꿈풀·은초롱이·그롬의 피", en = "High-level herbs · Black Lotus, Icecap, Plaguebloom, Dreamfoil, Mountain Silversage, Gromsblood" },
             { ko = "마법부여 재료 · 눈부신 큰 결정(1–3)·상급 영원의 정수(2–3)", en = "Enchanting mats · Large Brilliant Shards (1–3), Greater Eternal Essences (2–3)" },
             { ko = "희귀 제작 재료 · 신비의 수정·정의의 보주·원소의 정수·토륨 광석·데빌사우루스 가죽", en = "Rare crafting mats · Arcane Crystals, Righteous Orbs, Essences, Thorium Ore, Devilsaur Leather" },
-            { ko = "소비품·어류 · 눈호랑이 불주·생오징어·돌비늘 장어 (골드는 주간 퀘스트 언더마인 가방에서 획득)", en = "Consumables & fish · Winterfall Firewater, Raw Squid, Stonescale Eel (gold comes from Weekly Satchel)" },
+            { ko = "소비품·어류 · 눈사태일족 화주(30분)·생오징어·돌비늘 장어 (비약 1시간 · 골드는 주간 가방)", en = "Consumables & fish · Winterfall Firewater (30m), Raw Squid, Stonescale Eel (Elixirs 1h · gold in Weekly Satchel)" },
         },
         dungeons = {
             {
@@ -641,8 +641,8 @@ ns.ProgressData = {
             key = "sleeping_bag",
             ko = "아늑한 침낭 연계 · 휴식 경험치 3% 중첩 야영 보상",
             en = "Cozy Sleeping Bag Chain · Stacking 3% Rested XP Camp Reward",
-            hintKo = "서부 몰락지대(얼라 37.0, 50.0) / 불모의 땅(호드 46.1, 74.3) 시작 → 허겁지겁(79980) → 침낭 완료(79976)",
-            hintEn = "Start Westfall (37.0, 50.0) / Barrens (46.1, 74.3) -> Scramble (79980) -> Finish chain (79976)",
+            hintKo = "서부 몰락지대(얼라 37.0, 50.0) / 불모의 땅(호드 46.1, 74.3) 시작 → 허겁지겁(79980) → 침낭 완료(79976) · 야영 버프는 상위 직업 버프와 겹쳐도 사라지지 않고 일시 대기 후 자동 복구됩니다",
+            hintEn = "Start Westfall (37.0, 50.0) / Barrens (46.1, 74.3) -> Scramble (79980) -> Finish chain (79976) · Camp buffs pause at 0 value under stronger class buffs and resume automatically",
             quests = { 79008, 79007, 79192, 79974, 79975, 79980, 79976 },
             doneQuests = { 79976 },
             item = 211527,
@@ -672,8 +672,8 @@ ns.ProgressData = {
             key = "artisans_writs",
             ko = "상인의 호의 · 장인 계약서 입문 (화물 송장)",
             en = "Merchant's Favor · Artisan's Writs Intro (Shipping Label)",
-            hintKo = "붉은마루(얼라 10.8, 72.5) / 불모의 땅(호드 49.8, 29.6) · 화물 송장 납품 후 계약서 순회",
-            hintEn = "Redridge (Alliance 10.8, 72.5) / Barrens (Horde 49.8, 29.6) · Turn in Shipping Label to begin writs",
+            hintKo = "붉은마루(얼라 10.8, 72.5) / 불모의 땅(호드 49.8, 29.6) · 화물 송장 후 보급 상자 3회('채용 완료!')·계약서 3회('특별 배송') 진행 · 수습(Lv.10·평판175) / 숙련(Lv.20·평판225) / 장인(Lv.35·평판300)",
+            hintEn = "Redridge (Alliance 10.8, 72.5) / Barrens (Horde 49.8, 29.6) · Follow Shipping Label with You're Hired! & Special Deliveries · Journeyman(Lv.10·175r) / Expert(Lv.20·225r) / Artisan(Lv.35·300r)",
             quests = { 98247, 100360, 98248, 100361 },
             byFaction = { Alliance = { 98247, 100360 }, Horde = { 98248, 100361 } },
             doneByFaction = { Alliance = { 100360, 98247 }, Horde = { 100361, 98248 } },
@@ -693,7 +693,7 @@ ns.ProgressData = {
         PALADIN = {
             { min = 12, ko = "구원 (부활 스킬 습득)", en = "Redemption (Resurrection)", quests = { 1642, 1646, 1780, 1781 } },
             { min = 20, ko = "베리간의 주먹 (20레벨 희귀 양손 둔기)", en = "Verigan's Fist (Lv.20 Rare Two-Handed Mace)", quests = { 1649, 1650, 1651, 1652, 1653, 1654 } },
-            { min = 40, ko = "군마 소환 & 60레벨 군마 연계", en = "Warhorse & Lv.60 Charger Chain", quests = { 1661, 7637, 7638, 7647 } },
+            { min = 40, ko = "전투마 소환(수습 타기 무료 · 누락 시 반다리온 성채 다니타 · 스톰윈드 그레이슨 섀도브레이커 경에게 무료 습득) & 60레벨 군마 연계", en = "Warhorse (Free Apprentice Riding · free catch-up: Danitha at Bandarion Keep · Lord Grayson Shadowbreaker in Stormwind) & Lv.60 Charger Chain", quests = { 1661, 7637, 7638, 7647 } },
             { min = 50, ko = "가라앉은 사원 직업 퀘스트 (퇴마석 만들기)", en = "Sunken Temple Class Quest (Forging the Mightstone)", quests = { 8414, 8415, 8416, 8418 } },
         },
         HUNTER = {
@@ -716,7 +716,8 @@ ns.ProgressData = {
             { min = 60, ko = "혈투의 전장 물 창조 7레벨 (아케인 브릴리언스)", en = "Dire Maul Conjure Water Rank 7", quests = { 7463 } },
         },
         WARLOCK = {
-            { min = 10, ko = "보이드워커(10)·서큐버스(20)·지옥사냥개(30) 소환", en = "Voidwalker (10), Succubus (20) & Felhunter (30)", quests = { 1471, 1501, 1685, 1716, 1795, 1805 } },
+            { min = 10, ko = "공허방랑자(10)·서큐버스(20)·지옥사냥개(30) 소환", en = "Voidwalker (10), Succubus (20) & Felhunter (30)", quests = { 1471, 1501, 1685, 1716, 1795, 1805 } },
+            { min = 40, ko = "지옥마 소환 (수습 타기 무료 · 누락 시 오그리마 제브로스트 · 스톰윈드 울슐라 델린에게 무료 습득)", en = "Summon Felsteed (Free Apprentice Riding · free catch-up: Zevrost in Orgrimmar · Ursula Deline in Stormwind)", quests = { 3631, 4487, 4488, 4489, 4490 } },
             { min = 50, ko = "가라앉은 사원 직업 퀘스트 (영혼 수확기)", en = "Sunken Temple Class Quest (Soul Harvester)", quests = { 8419, 8420, 8421, 8422 } },
             { min = 60, ko = "공포마 소환 연계 (혈투의 전장)", en = "Dreadsteed of Xoroth Chain (Dire Maul)", quests = { 7625, 7626, 7627, 7628, 7629, 7630, 7631 } },
         },

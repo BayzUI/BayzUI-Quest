@@ -2582,6 +2582,118 @@ for code, extra in pairs({
     end
 end
 
+for code, extra in pairs({
+    enUS = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "Camp buffs active: %d",
+        PROGRESS_CAMP_STATUS_PAUSED = "Camp buffs paused (0 value under class buff, auto-resumes): %d",
+        PROGRESS_CAMP_STATUS_BOTH = "Camp buffs: %d active · %d paused (auto-resumes after class buff)",
+    },
+    koKR = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "야영 버프 활성 중: %d개",
+        PROGRESS_CAMP_STATUS_PAUSED = "야영 버프 대기 중 (0값 · 상위 버프 만료 시 자동 복구): %d개",
+        PROGRESS_CAMP_STATUS_BOTH = "야영 버프: 활성 %d개 · 대기 %d개 (상위 버프 종료 시 자동 복구)",
+    },
+    deDE = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "Lager-Buffs aktiv: %d",
+        PROGRESS_CAMP_STATUS_PAUSED = "Lager-Buffs pausiert (Wert 0 · kehrt automatisch zurück): %d",
+        PROGRESS_CAMP_STATUS_BOTH = "Lager-Buffs: %d aktiv · %d pausiert (automatische Rückkehr)",
+    },
+    frFR = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "Buffs de campement actifs : %d",
+        PROGRESS_CAMP_STATUS_PAUSED = "Buffs de campement en pause (valeur 0 · reprise auto) : %d",
+        PROGRESS_CAMP_STATUS_BOTH = "Campement : %d actif(s) · %d en pause (reprise auto)",
+    },
+    esES = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "Beneficios de campamento activos: %d",
+        PROGRESS_CAMP_STATUS_PAUSED = "Beneficios de campamento en pausa (valor 0 · reanudación auto): %d",
+        PROGRESS_CAMP_STATUS_BOTH = "Campamento: %d activos · %d en pausa (reanudación auto)",
+    },
+    ruRU = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "Активные баффы лагеря: %d",
+        PROGRESS_CAMP_STATUS_PAUSED = "Баффы лагеря на паузе (0 · автовозврат после классового): %d",
+        PROGRESS_CAMP_STATUS_BOTH = "Лагерь: %d актив. · %d на паузе (автовозврат)",
+    },
+    zhCN = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "露营增益生效中：%d个",
+        PROGRESS_CAMP_STATUS_PAUSED = "露营增益暂停中（数值0 · 上位增益结束后自动恢复）：%d个",
+        PROGRESS_CAMP_STATUS_BOTH = "露营增益：%d个生效 · %d个暂停（自动恢复）",
+    },
+    zhTW = {
+        PROGRESS_CAMP_STATUS_ACTIVE = "露營增益生效中：%d個",
+        PROGRESS_CAMP_STATUS_PAUSED = "露營增益暫停中（數值0 · 上位增益結束後自動恢復）：%d個",
+        PROGRESS_CAMP_STATUS_BOTH = "露營增益：%d個生效 · %d個暫停（自動恢復）",
+    },
+}) do
+    local tbl = ns.Locales[code]
+    if tbl then
+        for k, v in pairs(extra) do tbl[k] = v end
+    end
+end
+
+for code, extra in pairs({
+    enUS = {
+        questVendorItems = "Include quests started by items a vendor sells",
+        TIP_QUEST_VENDOR_ITEMS = "Vendors that sell an item starting a quest you can take are marked like quest givers, in the NPC tooltip and on the World Map.",
+        NPC_TT_SOLD_ITEM = "sold here: %s",
+        NPC_TT_SOLD = "starts from an item sold here",
+        NPC_TT_OWNED = "in your bags",
+    },
+    koKR = {
+        questVendorItems = "상점에서 파는 아이템으로 시작하는 퀘스트 포함",
+        TIP_QUEST_VENDOR_ITEMS = "받을 수 있는 퀘스트를 시작하는 아이템을 파는 상인도 퀘스트를 주는 NPC처럼 NPC 툴팁과 세계지도에 표시합니다.",
+        NPC_TT_SOLD_ITEM = "상점 판매: %s",
+        NPC_TT_SOLD = "상점 아이템으로 시작",
+        NPC_TT_OWNED = "가방에 있음",
+    },
+    deDE = {
+        questVendorItems = "Quests durch verkaufte Gegenstände einbeziehen",
+        TIP_QUEST_VENDOR_ITEMS = "Händler, die einen Gegenstand mit einer annehmbaren Quest verkaufen, werden im NPC-Tooltip und auf der Weltkarte wie Questgeber markiert.",
+        NPC_TT_SOLD_ITEM = "hier verkauft: %s",
+        NPC_TT_SOLD = "beginnt mit einem hier verkauften Gegenstand",
+        NPC_TT_OWNED = "in den Taschen",
+    },
+    frFR = {
+        questVendorItems = "Inclure les quêtes d'objets vendus",
+        TIP_QUEST_VENDOR_ITEMS = "Les marchands vendant un objet qui débute une quête disponible sont signalés comme des donneurs de quêtes, dans l'infobulle et sur la carte.",
+        NPC_TT_SOLD_ITEM = "vendu ici : %s",
+        NPC_TT_SOLD = "débute avec un objet vendu ici",
+        NPC_TT_OWNED = "dans vos sacs",
+    },
+    esES = {
+        questVendorItems = "Incluir misiones de objetos a la venta",
+        TIP_QUEST_VENDOR_ITEMS = "Los vendedores con un objeto que inicia una misión disponible se marcan como quienes dan misiones, en la descripción del PNJ y en el mapa.",
+        NPC_TT_SOLD_ITEM = "se vende aquí: %s",
+        NPC_TT_SOLD = "empieza con un objeto a la venta aquí",
+        NPC_TT_OWNED = "en tus bolsas",
+    },
+    ruRU = {
+        questVendorItems = "Учитывать задания от продаваемых предметов",
+        TIP_QUEST_VENDOR_ITEMS = "Торговцы, продающие предмет, с которого начинается доступное задание, отмечаются как дающие задания в подсказке НИП и на карте мира.",
+        NPC_TT_SOLD_ITEM = "продаётся здесь: %s",
+        NPC_TT_SOLD = "начинается с продаваемого здесь предмета",
+        NPC_TT_OWNED = "есть в сумках",
+    },
+    zhCN = {
+        questVendorItems = "包含商人出售物品触发的任务",
+        TIP_QUEST_VENDOR_ITEMS = "出售可触发可接任务物品的商人，会像任务发布者一样显示在NPC提示和世界地图上。",
+        NPC_TT_SOLD_ITEM = "此处出售：%s",
+        NPC_TT_SOLD = "由此处出售的物品触发",
+        NPC_TT_OWNED = "背包中已有",
+    },
+    zhTW = {
+        questVendorItems = "包含商人出售物品觸發的任務",
+        TIP_QUEST_VENDOR_ITEMS = "出售可觸發可接任務物品的商人，會像任務發布者一樣顯示在NPC提示和世界地圖上。",
+        NPC_TT_SOLD_ITEM = "此處出售：%s",
+        NPC_TT_SOLD = "由此處出售的物品觸發",
+        NPC_TT_OWNED = "背包中已有",
+    },
+}) do
+    local tbl = ns.Locales[code]
+    if tbl then
+        for k, v in pairs(extra) do tbl[k] = v end
+    end
+end
+
 ns.SUPPORTED_LANGS = {
     { code = "Auto", label = "Auto" },
     { code = "koKR", label = "한국어" },

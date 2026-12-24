@@ -306,6 +306,10 @@ local function ensureWindow()
                                 enabled = function() return ns.HasMapFinder() end,
                                 tip = function() return ns:L("TIP_QUEST_GIVER_PINS") end,
                             }),
+                            toggleRow("questVendorItems", "questVendorItems", true, function() refreshMapMarks() end, {
+                                enabled = function() return ns.HasMapFinder() end,
+                                tip = function() return ns:L("TIP_QUEST_VENDOR_ITEMS") end,
+                            }),
                             { kind = "toggle", key = "questShareData",
                                 text = function() return ns:L("questShareData") end,
                                 tip = function() return ns:L("TIP_QUEST_SHARE_DATA") end,

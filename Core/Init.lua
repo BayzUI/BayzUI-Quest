@@ -53,6 +53,7 @@ ns.DEFAULTS = {
     questLogPins = true,
     questLogPinsAll = false,
     questGiverPins = true,
+    questVendorItems = true,
     questObjectivePins = true,
     questEngineRings = true,
 

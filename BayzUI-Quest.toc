@@ -1,4 +1,4 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: BayzUI - Quest
 ## Title-enUS: BayzUI - Quest
 ## Title-koKR: BayzUI - Quest
@@ -41,8 +41,10 @@ Core\Locales.lua
 Core\UIKit.lua
 Core\Init.lua
 Data\QuestLevels.lua
+Data\ItemQuests.lua
 Data\SharedData.lua
 Data\ProgressGoals.lua
+Data\ItemNames.lua
 Modules\QuestProgress.lua
 UI\LanguageDropdown.lua
 Modules\QuestAutomation.lua

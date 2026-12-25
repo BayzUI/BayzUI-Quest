@@ -2909,7 +2909,7 @@ do
             end
         end
         if gp and gp.PlaceLauncherDefault then
-            gp.PlaceLauncherDefault(launcherBtn)
+            gp.PlaceLauncherDefault(launcherBtn, savedDB and savedDB.firstLayout)
             return
         end
         launcherBtn:SetPoint("RIGHT", UIParent, "RIGHT", -260, 160)

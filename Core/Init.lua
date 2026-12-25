@@ -99,12 +99,27 @@ local function copyValue(value)
     return out
 end
 
+-- First install only: accounts that already have saved settings keep theirs (db.firstLayout marks the new ones).
+ns.FIRST_LAYOUT = {
+    trackerWidth = 322, trackerHeight = 560,
+    trackerPos = { point = "TOPRIGHT", relPoint = "TOPRIGHT", x = -146, y = -255 },
+    xpPos = { 407, -342 },
+}
+function ns.FirstLayout(db, ...)
+    if not db.firstLayout then return end
+    for index = 1, select("#", ...) do
+        local key = select(index, ...)
+        db[key] = copyValue(ns.FIRST_LAYOUT[key])
+    end
+end
+
 function ns:InitializeDatabase()
     if self.db and self.db == _G.BayzUI_QuestDB then
         return self.db
     end
     if type(_G.BayzUI_QuestDB) ~= "table" then
-        _G.BayzUI_QuestDB = {}
+        _G.BayzUI_QuestDB = { firstLayout = 1 }
+        ns.FirstLayout(_G.BayzUI_QuestDB, "trackerWidth", "trackerHeight", "trackerPos", "xpPos")
     end
     local savedDB = _G.BayzUI_QuestDB
 

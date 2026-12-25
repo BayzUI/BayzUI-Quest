@@ -1161,6 +1161,7 @@ function ns:ResetQuestTrackerPosition(silent)
     savedDB.trackerScale = nil
     savedDB.trackerWidth = TRACKER_DEFAULT_WIDTH
     savedDB.trackerHeight = TRACKER_DEFAULT_HEIGHT
+    ns.FirstLayout(savedDB, "trackerWidth", "trackerHeight", "trackerPos")
     savedDB.trackerHiddenQuests = {}
     currentScrollOffset = 0
     ObjectiveTrackerController.commitSavedTrackerTransform()
@@ -1243,12 +1244,14 @@ function ObjectiveTrackerController.handleQuickResetClick(button)
         return true
     elseif hasShift then
         savedDB.trackerPos = nil
+        ns.FirstLayout(savedDB, "trackerPos")
         ObjectiveTrackerController.commitSavedTrackerTransform()
         return true
     elseif hasCtrl then
         savedDB.trackerScale = nil
         savedDB.trackerWidth = TRACKER_DEFAULT_WIDTH
         savedDB.trackerHeight = TRACKER_DEFAULT_HEIGHT
+        ns.FirstLayout(savedDB, "trackerWidth", "trackerHeight")
         ObjectiveTrackerController.commitSavedTrackerTransform()
         ns:UpdateQuestTracker()
         if ns.ShowScaleToast then

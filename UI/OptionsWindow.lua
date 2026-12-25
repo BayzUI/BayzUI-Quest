@@ -414,6 +414,7 @@ function ns:ResetToDefaults()
         self:UpdateTodayLauncher()
     end
     savedDB.xpPos, savedDB.xpScale = nil, nil
+    ns.FirstLayout(savedDB, "xpPos")
     if self.HardcoreAlert and self.HardcoreAlert.ResetPosition then self.HardcoreAlert.ResetPosition() end
     if self.BattlegroundTimer and self.BattlegroundTimer.ResetPosition then self.BattlegroundTimer.ResetPosition() end
     if self.XP then

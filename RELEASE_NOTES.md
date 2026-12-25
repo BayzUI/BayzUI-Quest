@@ -1,17 +1,13 @@
-# v1.0.5
+# v1.0.6
 
 ### 한국어
-- 수정: 하드코어 서버에서는 전장 카드가 '입장 가능' 대신 전장을 이용할 수 없다고 안내합니다.
-- 수정: 하드코어 서버에서는 어둠괴철로단 열쇠 안내가 유령 상태를 요구하지 않고, 살아서 시작할 수 있다고 알려줍니다.
-- 수정: 하드코어 서버에서는 선택지가 하나뿐인 NPC 대화를 자동으로 고르지 않습니다. 되돌릴 수 없는 선택을 막기 위해서입니다. 퀘스트 자동 수락과 완료는 그대로입니다.
-- 수정: 하드코어 정예 경고에서 대군주 킬가르와 유령 서리고룡의 지도 위치, 퀘스트 완료 확인, 이름을 바로잡았습니다.
-- 수정: 셀프파운드 캐릭터에게는 재료를 경매장에서 구하라는 안내와 경매장 장바구니 버튼을 보여주지 않습니다.
-- 개선: 긴 안내 문구가 여러 줄로 나옵니다.
+- 변경: 처음 설치하면 퀘스트 목록이 더 넓고 길게 시작하며, 퀘스트 목록과 경험치 표시가 새 기본 위치에 놓입니다.
+- 새로 설치한 경우, 위치 초기화를 누르면 이 새 기본 위치로 돌아갑니다.
+- 변경: 처음 설치하면 화면의 애드온 아이콘 줄이 새 기본 위치에서 시작합니다.
+- 이미 쓰고 계신 분의 위치와 설정은 바뀌지 않습니다.
 
 ### English
-- Fixed: on Hardcore realms the battleground card says battlegrounds are closed instead of showing them as open.
-- Fixed: on Hardcore realms the Shadowforge Key guide no longer asks you to be a ghost and says you can start it alive.
-- Fixed: on Hardcore realms a lone NPC dialog option is no longer picked for you, because some choices are permanent. Quest auto-accept and turn-in still work.
-- Fixed: map positions, quest completion checks and names for Overlord Kilgar and the Spectral Frostwyrm in the Hardcore elite warnings.
-- Fixed: Self-Found characters are no longer told to get materials at the auction house, and the auction cart button is hidden for them.
-- Improved: long hints now wrap.
+- Changed: on a first install, the quest list starts wider and taller, and the quest list and the experience display sit at new default places.
+- On a new install, resetting the position returns to this new default place.
+- Changed: on a first install, the row of addon icons starts at a new default place.
+- If you already use this addon, your places and settings stay as they are.

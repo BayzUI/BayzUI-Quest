@@ -938,7 +938,7 @@ function QuestLogPins.obtainPin(index)
             local xpSuffix = ns.XP and ns.XP.questSuffix and ns.XP.questSuffix(quest.id) or ""
             GameTooltip:AddLine(ns.QuestLevelPrefix(quest.id) .. (quest.title or ("#" .. quest.id)) .. "  " .. state .. xpSuffix, 0.929, 0.957, 0.969, true)
         end
-        GameTooltip:AddLine(ns:L("questPinHint"), unpack(Theme.muted))
+        GameTooltip:AddLine(ns:L("questPinHint"), Theme.muted[1], Theme.muted[2], Theme.muted[3], true)
         GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
         GameTooltip:Show()
         if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end
@@ -2463,7 +2463,7 @@ local function obtainGiverPin(index)
             end
         end
         if first then GameTooltip:SetText("BayzUI - Quest", unpack(Theme.accent)) end
-        GameTooltip:AddLine(ns:L("questGiverHint"), unpack(Theme.muted))
+        GameTooltip:AddLine(ns:L("questGiverHint"), Theme.muted[1], Theme.muted[2], Theme.muted[3], true)
         GameTooltip:AddDoubleLine(" ", "BayzUI - Quest", 0, 0, 0, 0.5, 0.5, 0.5)
         GameTooltip:Show()
         if _G.BayzUITooltipTagSizer and _G.BayzUITooltipTagSizer.Refit then pcall(_G.BayzUITooltipTagSizer.Refit, GameTooltip) end

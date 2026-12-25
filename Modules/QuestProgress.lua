@@ -20,7 +20,11 @@ local function text(value)
     return type(value) == "string" and value ~= "" and value or nil
 end
 
-local function L(key) return ns:L("PROGRESS_" .. key) end
+local function L(key)
+    if key == "SHADOWFORGE_FIRST" and P.OnHardcoreRealm() then key = "SHADOWFORGE_FIRST_HC" end
+    if (key == "BARROW_MAT_ARCANITE" or key == "BARROW_MAT_ESSENCE") and P.NoAuctions() then key = key .. "_SF" end
+    return ns:L("PROGRESS_" .. key)
+end
 local function format(key, ...) return string.format(L(key), ...) end
 local function ko() return ns:L("PROGRESS_LANGUAGE") == "ko" end
 local function localized(korean, english) return ko() and korean or english end
@@ -1257,7 +1261,20 @@ local function readBattlefields()
     return active, confirm, queued
 end
 
+function P.NoAuctions()
+    return call(C_PlayerInfo and C_PlayerInfo.IsSelfFoundActive) == true
+end
+
+function P.OnHardcoreRealm()
+    local HC = ns.HardcoreAlert
+    return HC and HC.OnHardcoreRealm and HC.OnHardcoreRealm() or false
+end
+
 function P.PvP()
+    if P.OnHardcoreRealm() then
+        return { L("PVP_HARDCORE"), format("PVP_STATS", num(call(GetPVPSessionStats)) or 0, num(call(GetPVPLifetimeStats)) or 0) },
+            nil, "CHECK", nil, { repRows = {} }
+    end
     local info = data.pvp
     local playerLevel = level()
     local side = faction() or "Horde"
@@ -1654,9 +1671,10 @@ function P.LevelUpSummary(newLevel, classOverride, factionOverride)
             parts[#parts + 1] = localized("던전 개방: ", "Dungeon: ") .. localized(dg.ko, dg.en)
         end
     end
-    if lv == 30 then
+    local noBattlegrounds = P.OnHardcoreRealm()
+    if lv == 30 and not noBattlegrounds then
         parts[#parts + 1] = localized("전장 개방: 검은창 섬 (15v15)", "BG Unlocked: Darkspear Islands (15v15)")
-    elseif lv == 51 then
+    elseif lv == 51 and not noBattlegrounds then
         parts[#parts + 1] = localized("전장 개방: 알터랙 계곡", "BG Unlocked: Alterac Valley")
     elseif lv == 60 then
         parts[#parts + 1] = localized("만렙 개방: 티어 0.5 · 티어 1 정화 · 언더마인 동전 · 무법항 주간퀘", "Max Level: Tier 0.5 · Tier 1 Cleansing · Undermine Reals · Weekly")
@@ -1853,7 +1871,7 @@ local function collectServerEvents()
         events[#events + 1] = { key = "darkmoon", label = L("WORLDBUFFS_EVENT_DMF"), active = true }
     end
     for _, bg in ipairs((data.pvp and data.pvp.battlegrounds) or {}) do
-        if holidayActive(bg.holiday) then
+        if not P.OnHardcoreRealm() and holidayActive(bg.holiday) then
             events[#events + 1] = { key = "bg", label = format("WORLDBUFFS_EVENT_BG", localized(bg.ko, bg.en)), active = true }
             break
         end
@@ -2949,7 +2967,7 @@ local function activityPoint(goal, step)
         local info = data.hyjal
         return mapLocation(info.map[1], info.map[2], info.map[3], L("HYJAL_GATE"))
     end
-    if not step and goal.key == "pvp" then
+    if not step and goal.key == "pvp" and not P.OnHardcoreRealm() then
         local hub = data.pvp.hubs[faction() or "Horde"] or data.pvp.hubs.Horde
         return mapLocation(hub[1], hub[2], hub[3], L(hub[4]))
     end
@@ -3429,7 +3447,7 @@ function P.Rewards(goal)
         add(lines, L("GEAR_ROUTE_QUEST"))
         add(lines, L("GEAR_ROUTE_CRAFT"))
         add(lines, L("GEAR_ROUTE_REAL"))
-        add(lines, L("GEAR_ROUTE_PVP"))
+        if not P.OnHardcoreRealm() then add(lines, L("GEAR_ROUTE_PVP")) end
         local now = num(call(GetServerTime))
         if now and now < data.raidOpening then
             add(lines, L("RAID_OPEN_DATE"))
@@ -3488,6 +3506,8 @@ function P.Rewards(goal)
         add(lines, L("BARROW_OWL"))
     elseif goal.key == "hyjal" then
         add(lines, L("HYJAL_BAG"))
+    elseif goal.key == "pvp" and P.OnHardcoreRealm() then
+        add(lines, L("PVP_HARDCORE"))
     elseif goal.key == "pvp" then
         add(lines, L("PVP_REWARD_MARKS"))
         add(lines, L("PVP_REWARD_VENDORS"))
@@ -3926,6 +3946,7 @@ local function openDungeonGuide()
 end
 
 local function hasBagsCart()
+    if P.NoAuctions() then return false end
     local bags = rawget(_G, "BayzUI_BagsAPI")
     return type(bags) == "table" and type(bags.AddToAuctionCart) == "function"
 end
@@ -4314,7 +4335,7 @@ function P.QuickActions(goal)
         end)
     end
 
-    if key == "pvp" then
+    if key == "pvp" and not P.OnHardcoreRealm() then
         push("pvp_frame", localized("전장 창", "PvP Frame"), "BLUE", outOfCombat(function()
             if type(TogglePVPFrame) == "function" then
                 pcall(TogglePVPFrame); return false, nil
@@ -4565,6 +4586,11 @@ function P.DetailSections(goal, currentMode)
                 mkRow(localized("제작 티어 1 (장인 등급)", "Crafted Tier 1 (Artisan's)"), localized("아이사라 나이트메도우 · 도안 6~8 / 부위 3~5 정수", "Aisarra Nightmeadow · 6-8 patterns / 3-5 slots"), nil, "GREEN"),
             })
         end
+        return out
+    end
+
+    if key == "pvp" and P.OnHardcoreRealm() then
+        out[#out + 1] = mkSection(L("PVP"), "MUTED", { mkRow(L("PVP_HARDCORE"), goal.lines and goal.lines[2]) })
         return out
     end
 

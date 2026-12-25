@@ -151,6 +151,8 @@ local function handleGossip()
         if #active > 0 or #available > 0 then return end
         local options = call(gossip.GetOptions) or {}
         if #options ~= 1 then return end
+        -- A lone dialog option can be permanent on Hardcore (it can end Self-Found), so the player picks it.
+        if ns.HardcoreAlert and ns.HardcoreAlert.OnHardcoreRealm and ns.HardcoreAlert.OnHardcoreRealm() then return end
         local option = options[1]
         if type(option) ~= "table" or riskyOption(option) then return end
 

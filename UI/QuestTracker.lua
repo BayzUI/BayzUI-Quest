@@ -1452,10 +1452,10 @@ function ObjectiveTrackerController.populateRowTooltip(line)
     ObjectiveTrackerController.addRewardTooltipLines(priorityQueue)
     ObjectiveTrackerController.addPartyTooltipLines(priorityQueue)
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_LCLICK"), STYLE.text[1], STYLE.text[2], STYLE.text[3])
+    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_LCLICK"), STYLE.text[1], STYLE.text[2], STYLE.text[3], true)
     GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_SHIFT"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
     GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_SHARE"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
-    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_RCLICK"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
+    GameTooltip:AddLine(ns:L("TRACKER_TT_QUEST_RCLICK"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3], true)
     if maxScrollOffset > 0 then
         GameTooltip:AddLine(ns:L("TRACKER_TT_SCROLL"), STYLE.textSub[1], STYLE.textSub[2], STYLE.textSub[3])
     end
@@ -1715,7 +1715,7 @@ function ObjectiveTrackerController.attachResizeHandlers(handle, mode)
             local swVal = (UIParent and UIParent:GetWidth()) or 1920
             GameTooltip:SetOwner(self, cxVal < (swVal * 0.5) and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
             GameTooltip:SetText(ns:L("TRACKER_TITLE"), STYLE.accent[1], STYLE.accent[2], STYLE.accent[3])
-            GameTooltip:AddLine(ns:L("TRACKER_TT_RESIZE"), STYLE.text[1], STYLE.text[2], STYLE.text[3])
+            GameTooltip:AddLine(ns:L("TRACKER_TT_RESIZE"), STYLE.text[1], STYLE.text[2], STYLE.text[3], true)
             GameTooltip:Show()
         end
     end)

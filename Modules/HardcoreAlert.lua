@@ -18,8 +18,8 @@ HardcoreAlert.SOLO_ELITES = {
         mapID = 1434,
         x = 0.382,
         y = 0.356,
-        ko = "방갈라시 (정글의 왕)",
-        en = "King Bangalash (King of the Jungle)",
+        ko = "야수왕 뱅갈라시 (대단한 사냥꾼)",
+        en = "King Bangalash (Big Game Hunter)",
         zoneKo = "가시덤불 골짜기",
         zoneEn = "Stranglethorn Vale",
     },
@@ -27,14 +27,14 @@ HardcoreAlert.SOLO_ELITES = {
         key = "kilgar",
         cap = 46,
         open = 38,
-        questID = nil,
-        mapID = 1444,
-        x = 0.520,
-        y = 0.480,
-        ko = "대군주 킬가르 (군주의 목)",
-        en = "Overlord Kilgar (Behead the Overlord)",
-        zoneKo = "황혼의 장막 · 강숲",
-        zoneEn = "Twilight's Shroud",
+        questID = { 94890, 94768 },
+        mapID = 2548,
+        x = 0.262,
+        y = 0.440,
+        ko = "대군주 킬가르 (적의 숨통을 끊어라)",
+        en = "Overlord Kilgar (Bring Me His Head)",
+        zoneKo = "강물터 · 황혼의 장막",
+        zoneEn = "Riverglades · Twilight's Shroud",
     },
     {
         key = "maltorius",
@@ -44,7 +44,7 @@ HardcoreAlert.SOLO_ELITES = {
         mapID = 1427,
         x = 0.408,
         y = 0.358,
-        ko = "감독관 말토리우스 (감독관 처단)",
+        ko = "감독관 말토류스 (현상수배)",
         en = "Overseer Maltorius (Death to the Overseer)",
         zoneKo = "이글거리는 협곡",
         zoneEn = "Searing Gorge",
@@ -58,7 +58,7 @@ HardcoreAlert.SOLO_ELITES = {
         x = 0.625,
         y = 0.338,
         ko = "미즈라엘 (공주 소환)",
-        en = "Myzrael (Eldritch Binding)",
+        en = "Myzrael (Summoning the Princess)",
         zoneKo = "아라시 고원",
         zoneEn = "Arathi Highlands",
     },
@@ -66,12 +66,12 @@ HardcoreAlert.SOLO_ELITES = {
         key = "frostwyrm",
         cap = 58,
         open = 54,
-        questID = nil,
-        mapID = 1452,
-        x = 0.560,
-        y = 0.540,
-        ko = "유령 서리고룡 (병사의 안식)",
-        en = "Spectral Frostwyrm (Soldier's Rest)",
+        questID = 96558,
+        mapID = 2482,
+        x = 0.290,
+        y = 0.527,
+        ko = "유령 서리고룡 (병사의 위안)",
+        en = "Spectral Frostwyrm (Soldier's Solace)",
         zoneKo = "하이잘 산",
         zoneEn = "Mount Hyjal",
     },
@@ -116,13 +116,9 @@ local function doneMap()
     return db.hcDoneElites[ck]
 end
 
-function HardcoreAlert.IsHardcoreActive()
+function HardcoreAlert.OnHardcoreRealm()
     if HardcoreAlert._forceHardcore ~= nil then
         return HardcoreAlert._forceHardcore == true
-    end
-    local db = ns.db
-    if type(db) == "table" and db.hcForcePreview == true then
-        return true
     end
     if type(C_GameRules) == "table" and type(C_GameRules.IsHardcoreActive) == "function" then
         local ok, active = pcall(C_GameRules.IsHardcoreActive)
@@ -135,7 +131,21 @@ function HardcoreAlert.IsHardcoreActive()
     return false
 end
 
-local function isQuestCompleted(questID)
+function HardcoreAlert.IsHardcoreActive()
+    if HardcoreAlert._forceHardcore == nil and type(ns.db) == "table" and ns.db.hcForcePreview == true then
+        return true
+    end
+    return HardcoreAlert.OnHardcoreRealm()
+end
+
+local isQuestCompleted
+function isQuestCompleted(questID)
+    if type(questID) == "table" then
+        for _, id in ipairs(questID) do
+            if isQuestCompleted(id) then return true end
+        end
+        return false
+    end
     if type(questID) ~= "number" or questID <= 0 then return false end
     if type(C_QuestLog) == "table" and type(C_QuestLog.IsQuestFlaggedCompleted) == "function" then
         local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)

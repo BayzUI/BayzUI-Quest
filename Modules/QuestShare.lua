@@ -158,7 +158,7 @@ end
 local function surnameSeparator()
     local consts = Constants and Constants.CharacterNameSeparatorConsts
     local sep = consts and consts.CHARACTERNAME_SURNAME_SEPARATOR
-    if type(sep) == "string" and sep ~= "" and not isSecret(sep) then return sep end
+    if type(sep) == "string" and not isSecret(sep) and sep ~= "" then return sep end
     return " "
 end
 

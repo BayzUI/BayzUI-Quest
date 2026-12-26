@@ -100,7 +100,7 @@ local function nameOf(e)
     local name
     if ns.GetLocalizedEntityName then
         local ok, n = pcall(ns.GetLocalizedEntityName, e)
-        if ok and type(n) == "string" and n ~= "" and not isSecret(n) then name = n end
+        if ok and type(n) == "string" and not isSecret(n) and n ~= "" then name = n end
     end
     if not name and e.names then name = e.names.enUS end
 

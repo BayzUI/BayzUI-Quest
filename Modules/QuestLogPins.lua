@@ -996,7 +996,7 @@ function QuestLogPins.refresh()
         end
         if spots then
             local entry = questIndex[quest.id]
-            if (not quest.title or quest.title == "" or isSecret(quest.title)) and entry then
+            if (not quest.title or isSecret(quest.title) or quest.title == "") and entry then
                 quest.title = ns.GetLocalizedEntityName and ns.GetLocalizedEntityName(entry) or nil
             end
             local seenSpot = {}
@@ -1200,7 +1200,7 @@ local function clientLoc()
 end
 
 local function lowerName(s)
-    if type(s) ~= "string" or s == "" or isSecret(s) then return nil end
+    if type(s) ~= "string" or isSecret(s) or s == "" then return nil end
     s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
     s = s:gsub("%s+", "")
     if s == "" then return nil end
@@ -1607,7 +1607,7 @@ local function questName(questID)
     if type(name) == "string" and name ~= "" then return name end
     if C_QuestLog and C_QuestLog.GetTitleForQuestID then
         local ok, title = pcall(C_QuestLog.GetTitleForQuestID, questID)
-        if ok and type(title) == "string" and title ~= "" and not isSecret(title) then return title end
+        if ok and type(title) == "string" and not isSecret(title) and title ~= "" then return title end
     end
     local entry = questIndex and questIndex[questID]
     return entry and entry.names and entry.names.enUS or ("#" .. questID)

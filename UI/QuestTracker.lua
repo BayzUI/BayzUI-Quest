@@ -1833,11 +1833,11 @@ do
         local link
         if type(GetQuestLink) == "function" and questData.questID then
             local ok, s = pcall(GetQuestLink, questData.questID)
-            if ok and type(s) == "string" and s ~= "" and not isSecret(s) then link = s end
+            if ok and type(s) == "string" and not isSecret(s) and s ~= "" then link = s end
         end
         if not link and questData.logIndex and type(GetQuestLink) == "function" then
             local ok, s = pcall(GetQuestLink, questData.logIndex)
-            if ok and type(s) == "string" and s ~= "" and not isSecret(s) then link = s end
+            if ok and type(s) == "string" and not isSecret(s) and s ~= "" then link = s end
         end
         if not link then
             link = string.format("[%d%s] %s", questData.level or 1, questData.tagSuffix or "", questData.title or "")
@@ -1990,15 +1990,15 @@ do
         local questName = questData.title or ("#" .. tostring(qID))
         if C_QuestLog and type(C_QuestLog.GetAbandonQuestName) == "function" then
             local okN, n = pcall(C_QuestLog.GetAbandonQuestName)
-            if okN and type(n) == "string" and n ~= "" and not isSecret(n) then questName = n end
+            if okN and type(n) == "string" and not isSecret(n) and n ~= "" then questName = n end
         elseif type(GetAbandonQuestName) == "function" then
             local okN, n = pcall(GetAbandonQuestName)
-            if okN and type(n) == "string" and n ~= "" and not isSecret(n) then questName = n end
+            if okN and type(n) == "string" and not isSecret(n) and n ~= "" then questName = n end
         end
         local items
         if type(GetAbandonQuestItems) == "function" then
             local okI, it = pcall(GetAbandonQuestItems)
-            if okI and type(it) == "string" and it ~= "" and not isSecret(it) then items = it end
+            if okI and type(it) == "string" and not isSecret(it) and it ~= "" then items = it end
         end
         if type(StaticPopup_Show) == "function" then
             if items then

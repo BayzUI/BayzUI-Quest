@@ -72,10 +72,10 @@ ns.ProgressData = {
             { "REAL_TRINKET", 125, "장신구", "Trinkets" },
         },
         crateDrops = {
-            { ko = "고레벨 약초 · 검은 연꽃·얼음송이·역병초·꿈풀·은초롱이·그롬의 피", en = "High-level herbs · Black Lotus, Icecap, Plaguebloom, Dreamfoil, Mountain Silversage, Gromsblood" },
+            { ko = "고레벨 약초 (많이 나옴) · 검은 연꽃·얼음송이·역병초·꿈풀·은초롱이·그롬의 피", en = "High-level herbs (most common) · Black Lotus, Icecap, Plaguebloom, Dreamfoil, Mountain Silversage, Gromsblood" },
             { ko = "마법부여 재료 · 눈부신 큰 결정(1–3)·상급 영원의 정수(2–3)", en = "Enchanting mats · Large Brilliant Shards (1–3), Greater Eternal Essences (2–3)" },
-            { ko = "희귀 제작 재료 · 신비의 수정·정의의 보주·원소의 정수·토륨 광석·데빌사우루스 가죽", en = "Rare crafting mats · Arcane Crystals, Righteous Orbs, Essences, Thorium Ore, Devilsaur Leather" },
-            { ko = "소비품·어류 · 눈사태일족 화주(30분)·생오징어·돌비늘 장어 (비약 1시간 · 골드는 주간 가방)", en = "Consumables & fish · Winterfall Firewater (30m), Raw Squid, Stonescale Eel (Elixirs 1h · gold in Weekly Satchel)" },
+            { ko = "희귀 재료 · 암흑의 룬·죽음 연꽃·신비한 수정·정의의 보주·원소의 정수·토륨 광석", en = "Rare materials · Dark Runes, Death Lotus, Arcane Crystals, Righteous Orbs, Essences, Thorium Ore" },
+            { ko = "소비품 · 눈사태일족 화주(30분) (비약 1시간 · 골드는 주간 가방)", en = "Consumables · Winterfall Firewater (30m) (Elixirs 1h · gold in Weekly Satchel)" },
         },
         dungeons = {
             {
@@ -613,7 +613,7 @@ ns.ProgressData = {
                 classes = { HUNTER = true, MAGE = true, DRUID = true },
             },
             sentinel = {
-                ko = "파수대 (Sentinel) 토큰 · 성기사 / 도적 / 사제",
+                ko = "파수꾼 (Sentinel) 토큰 · 성기사 / 도적 / 사제",
                 en = "Sentinel Token · Paladin / Rogue / Priest",
                 classes = { PALADIN = true, ROGUE = true, PRIEST = true },
             },
@@ -624,16 +624,17 @@ ns.ProgressData = {
             },
         },
         tokenSources = {
-            { ko = "오닉시아의 둥지 · 오닉시아 (투구 토큰)", en = "Onyxia's Lair · Onyxia (Helm token)" },
-            { ko = "하이잘 정상 · 카트리스 / 추적자 스틸윈드 / 야생왕", en = "Hyjal Summit · Kathris / Tracker Stillwind / The Wild King" },
-            { ko = "지하 심굴 · 라부스 & 달릿사 / 소냐 다크할로우", en = "Barrow Deeps · Ravus & Darlissa / Sonya Darkhallow" },
+            { ko = "오닉시아의 둥지 · 오닉시아 (머리)", en = "Onyxia's Lair · Onyxia (Helm)" },
+            { ko = "하이잘 정상 · 카스리스 (어깨) / 추적자 스틸윈드 (장화) / 야생왕 (가슴)", en = "Hyjal Summit · Kathris (Shoulders) / Tracker Stillwind (Boots) / The Wild King (Chest)" },
+            { ko = "지하 심굴 · 라부스 & 달리사 (장갑) / 소냐 다크할로우 (다리)", en = "Barrow Deeps · Ravus & Darlissa (Gloves) / Sonya Darkhallow (Legs)" },
         },
         trophies = {
-            { ko = "검은바위 첨탑 상층 · 사령관 드라키사스 전리품", en = "Upper Blackrock Spire · General Drakkisath trophy" },
-            { ko = "스트라솔름 · 남작 리븐데어 / 십자군 사령관 다스로한 전리품", en = "Stratholme · Baron Rivendare / Grand Crusader trophy" },
-            { ko = "구체자의 정원 · 다이어혼 어미 & 나나야 전리품", en = "The Shaper's Terrace · Direhorn Matriarch & Nanaya trophies" },
-            { ko = "혈투의 전장 서쪽/북쪽 · 토르텔드린 / 왕 고르독 전리품", en = "Dire Maul West/North · Prince Tortheldrin / King Gordok trophies" },
-            { ko = "스칼로맨스 · 암흑스승 간들링 전리품", en = "Scholomance · Darkmaster Gandling trophy" },
+            { ko = "머리 · 검은바위 첨탑 상층 · 사령관 드라키사스 전리품", en = "Helm · Upper Blackrock Spire · General Drakkisath trophy" },
+            { ko = "어깨 · 스트라솔름 · 남작 리븐데어 / 십자군 사령관 다스로한 전리품", en = "Shoulders · Stratholme · Baron Rivendare / Grand Crusader trophy" },
+            { ko = "가슴 · 구체자의 정원 · 다이어혼 어미 & 나나야 전리품", en = "Chest · The Shaper's Terrace · Direhorn Matriarch & Nanaya trophies" },
+            { ko = "장갑 · 혈투의 전장 서쪽 · 이몰타르 전리품", en = "Gloves · Dire Maul West · Immol'thar trophy" },
+            { ko = "다리 · 혈투의 전장 북쪽 · 고르독 공물 상자 전리품", en = "Legs · Dire Maul North · Gordok Tribute chest trophy" },
+            { ko = "장화 · 스칼로맨스 · 암흑스승 간들링 전리품", en = "Boots · Scholomance · Darkmaster Gandling trophy" },
         },
     },
     specials = {
@@ -692,7 +693,7 @@ ns.ProgressData = {
         },
         PALADIN = {
             { min = 12, ko = "구원 (부활 스킬 습득)", en = "Redemption (Resurrection)", quests = { 1642, 1646, 1780, 1781 } },
-            { min = 20, ko = "베리간의 주먹 (20레벨 희귀 양손 둔기)", en = "Verigan's Fist (Lv.20 Rare Two-Handed Mace)", quests = { 1649, 1650, 1651, 1652, 1653, 1654 } },
+            { min = 20, ko = "베리간의 망치 (20레벨 희귀 양손 둔기)", en = "Verigan's Fist (Lv.20 Rare Two-Handed Mace)", quests = { 1649, 1650, 1651, 1652, 1653, 1654 } },
             { min = 40, ko = "전투마 소환(수습 타기 무료 · 누락 시 반다리온 성채 다니타 · 스톰윈드 그레이슨 섀도브레이커 경에게 무료 습득) & 60레벨 군마 연계", en = "Warhorse (Free Apprentice Riding · free catch-up: Danitha at Bandarion Keep · Lord Grayson Shadowbreaker in Stormwind) & Lv.60 Charger Chain", quests = { 1661, 7637, 7638, 7647 } },
             { min = 50, ko = "가라앉은 사원 직업 퀘스트 (퇴마석 만들기)", en = "Sunken Temple Class Quest (Forging the Mightstone)", quests = { 8414, 8415, 8416, 8418 } },
         },
@@ -764,7 +765,7 @@ ns.ProgressData = {
     raidRuleKo = "주의: 공격대 던전 입장 시 월드 버프 미적용 (필드·5인 던전 전용 · 6대 대도시 공통 적용)",
     raidRuleEn = "Note: World buffs have no effect inside raids (open world & 5-mans only; all 6 capitals)",
     worldBuffs = {
-        { code = "ONY", ko = "용사냥꾼의 재집결의 외침 (오닉시아)", en = "Rallying Cry of the Dragonslayer (Onyxia)", cd = 6 * 3600 },
+        { code = "ONY", ko = "용사냥꾼 재집결의 외침 (오닉시아)", en = "Rallying Cry of the Dragonslayer (Onyxia)", cd = 6 * 3600 },
         { code = "REND", ko = "대족장의 축복 / 스톰윈드의 힘", en = "Warchief's Blessing / Might of Stormwind",
             koAlliance = "스톰윈드의 힘 (렌드)", koHorde = "대족장의 축복 (렌드)",
             enAlliance = "Might of Stormwind (Rend)", enHorde = "Warchief's Blessing (Rend)", cd = 3 * 3600 },

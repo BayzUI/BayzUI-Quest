@@ -3479,7 +3479,6 @@ function P.Rewards(goal)
         add(lines, L("LEVELING_REWARD_3"))
     elseif goal.key == "worldbuffs" then
         add(lines, L("WORLDBUFFS_REWARD_1"))
-        add(lines, L("WORLDBUFFS_REWARD_2"))
         add(lines, L("WORLDBUFFS_REWARD_3"))
         add(lines, L("WORLDBUFFS_REWARD_4"))
     elseif goal.key == "professions" then
@@ -4682,7 +4681,7 @@ function P.DetailSections(goal, currentMode)
             out[#out + 1] = mkSection(localized("추가 버프 & 유의사항", "Extras & Rules"), "BLUE", rows)
         else
             out[#out + 1] = mkSection(localized("버프 효과", "Buff Effects"), "GOLD", {
-                mkRow(localized("용사냥꾼의 재집결의 외침", "Rallying Cry of the Dragonslayer"), localized("치명타 +5% · 주문 치명 +10% · 전투력 +140", "+5% Crit, +10% Spell Crit, +140 AP"), "2h", "GOLD"),
+                mkRow(localized("용사냥꾼 재집결의 외침", "Rallying Cry of the Dragonslayer"), localized("치명타 +5% · 주문 치명 +10% · 전투력 +140", "+5% Crit, +10% Spell Crit, +140 AP"), "2h", "GOLD"),
                 mkRow(localized("대족장의 축복 / 스톰윈드의 힘", "Warchief's Blessing / Might of Stormwind"), localized("생명력 +300 · 근접 가속 +15% · MP5 +10", "+300 HP, +15% Haste, +10 MP5"), "1h", "GREEN"),
                 mkRow(localized("노래꽃 세레나데 / 세이지", "Songflower / Darkmoon Sayge"), localized("치명 +5%·올스탯 +15 / 피해·스탯 +10%", "+5% Crit/+15 Stats / +10% Damage"), nil, "BLUE"),
             })

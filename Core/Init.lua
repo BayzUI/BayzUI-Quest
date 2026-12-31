@@ -38,6 +38,7 @@ ns.DEFAULTS = {
     trackerCollapsedZones = {},
     trackerCollapsedQuests = {},
     trackerHiddenQuests = {},
+    trackerHiddenByChar = {},
     trackerWatchedQuests = {},
 
     questAutoAccept = false,
@@ -185,6 +186,29 @@ function ns:InitializeDatabase()
     self.db = savedDB
     self.DB = savedDB
     return savedDB
+end
+
+-- The quests hidden in the tracker, one list for each character. trackerHiddenQuests is the older list that all
+-- characters shared: a character starts from a copy of it.
+function ns:HiddenQuests()
+    local savedDB = self:InitializeDatabase()
+    if type(savedDB.trackerHiddenQuests) ~= "table" then savedDB.trackerHiddenQuests = {} end
+    local guid = type(UnitGUID) == "function" and UnitGUID("player") or nil
+    if (issecretvalue and issecretvalue(guid)) or type(guid) ~= "string" or guid == "" then
+        return savedDB.trackerHiddenQuests
+    end
+    if type(savedDB.trackerHiddenByChar) ~= "table" then savedDB.trackerHiddenByChar = {} end
+    local list = savedDB.trackerHiddenByChar[guid]
+    if type(list) ~= "table" then
+        list = copyValue(savedDB.trackerHiddenQuests)
+        savedDB.trackerHiddenByChar[guid] = list
+    end
+    return list
+end
+
+function ns:ClearHiddenQuests()
+    local list = self:HiddenQuests()
+    for questID in pairs(list) do list[questID] = nil end
 end
 
 function ns:MigrateOldSettings()

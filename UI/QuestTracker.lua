@@ -303,9 +303,7 @@ function ObjectiveTrackerController.onUserWatchQuest(questID)
     questID = tonumber(questID)
     if not questID or questID <= 0 then return end
     local savedDB = ns:InitializeDatabase()
-    if savedDB.trackerHiddenQuests then
-        savedDB.trackerHiddenQuests[questID] = nil
-    end
+    ns:HiddenQuests()[questID] = nil
     if type(savedDB.trackerWatchedQuests) ~= "table" then
         savedDB.trackerWatchedQuests = {}
     end
@@ -326,10 +324,7 @@ function ObjectiveTrackerController.onUserUnwatchQuest(questID)
     questID = tonumber(questID)
     if not questID or questID <= 0 then return end
     local savedDB = ns:InitializeDatabase()
-    if type(savedDB.trackerHiddenQuests) ~= "table" then
-        savedDB.trackerHiddenQuests = {}
-    end
-    savedDB.trackerHiddenQuests[questID] = true
+    ns:HiddenQuests()[questID] = true
     if savedDB.trackerWatchedQuests then
         savedDB.trackerWatchedQuests[questID] = nil
     end
@@ -466,9 +461,8 @@ function ObjectiveTrackerController.gatherWatchedQuestRecords()
     ObjectiveTrackerController.installQuestWatchHooks()
     local savedDB = ns:InitializeDatabase()
     local trackAll = savedDB.trackerTrackAll ~= false
-    if type(savedDB.trackerHiddenQuests) ~= "table" then savedDB.trackerHiddenQuests = {} end
     if type(savedDB.trackerWatchedQuests) ~= "table" then savedDB.trackerWatchedQuests = {} end
-    local hiddenQuests = savedDB.trackerHiddenQuests
+    local hiddenQuests = ns:HiddenQuests()
     local watchedQuests = savedDB.trackerWatchedQuests
     local watchedSet = ObjectiveTrackerController.assembleWatchedQuestSet()
 
@@ -975,8 +969,7 @@ function ObjectiveTrackerController.dismissOrUntrackQuest(questData)
     if not questData or not questData.questID then return end
     local qID = questData.questID
     local savedDB = ns:InitializeDatabase()
-    savedDB.trackerHiddenQuests = savedDB.trackerHiddenQuests or {}
-    savedDB.trackerHiddenQuests[qID] = true
+    ns:HiddenQuests()[qID] = true
     if savedDB.trackerWatchedQuests then
         savedDB.trackerWatchedQuests[qID] = nil
     end
@@ -1162,7 +1155,7 @@ function ns:ResetQuestTrackerPosition(silent)
     savedDB.trackerWidth = TRACKER_DEFAULT_WIDTH
     savedDB.trackerHeight = TRACKER_DEFAULT_HEIGHT
     ns.FirstLayout(savedDB, "trackerWidth", "trackerHeight", "trackerPos")
-    savedDB.trackerHiddenQuests = {}
+    self:ClearHiddenQuests()
     currentScrollOffset = 0
     ObjectiveTrackerController.commitSavedTrackerTransform()
     self:UpdateQuestTracker()
@@ -3940,7 +3933,7 @@ trackerEvents:SetScript("OnEvent", function(_, event, arg1, arg2)
         local qID = tonumber(arg1)
         if qID and qID > 0 then
             local savedDB = ns:InitializeDatabase()
-            if savedDB.trackerHiddenQuests then savedDB.trackerHiddenQuests[qID] = nil end
+            ns:HiddenQuests()[qID] = nil
             if savedDB.trackerWatchedQuests then savedDB.trackerWatchedQuests[qID] = nil end
             if savedDB.trackerCollapsedQuests then savedDB.trackerCollapsedQuests[qID] = nil end
             ObjectiveTrackerController.markQuestNew(qID, false)

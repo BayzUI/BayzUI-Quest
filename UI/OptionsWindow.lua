@@ -195,7 +195,7 @@ local function ensureWindow()
                                 if ns.ApplyDefaultTrackerVisibility then ns:ApplyDefaultTrackerVisibility() end
                             end, { enabled = function() return ns:InitializeDatabase().enableTracker ~= false end }),
                             toggleRow("trackerTrackAll", "OPT_TRACKER_ALL_QUESTS", true, function(on, db)
-                                if on then db.trackerHiddenQuests = {} end
+                                if on then ns:ClearHiddenQuests() end
                                 if ns.UpdateQuestTracker then ns:UpdateQuestTracker() end
                             end, { enabled = function() return ns:InitializeDatabase().enableTracker ~= false end }),
                             toggleRow("trackerShowZone", "OPT_TRACKER_SHOW_ZONE", true, function()

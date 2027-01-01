@@ -1,11 +1,9 @@
-# v1.0.8
+# v1.0.9
 
 ### 한국어
-- 변경: "오늘 뭐 하지?"에서 티어 토큰이 나오는 보스와 던전 전리품을 장비 부위별로 보여 줍니다.
-- 수정: 주간 보급품에서 나오는 재료 안내를 최신 내용으로 바꿨습니다.
-- 수정: 잘못된 아이템, 보스, 버프 이름을 고쳤습니다.
+- 수정: 추적기에서 숨긴 퀘스트를 캐릭터별로 따로 기억합니다.
+- 수정: 겨울맞이 축제의 시작과 종료 시각을 바로잡았습니다. 1월 2일 오전 6시에 끝납니다.
 
 ### English
-- Changed: the "what to do today" window now shows by gear slot which bosses and dungeon trophies give tier pieces.
-- Fixed: updated the list of materials found in the weekly supplies.
-- Fixed: corrected wrong item, boss and buff names.
+- Fixed: quests hidden in the tracker are remembered separately for each character.
+- Fixed: the start and end times of the Feast of Winter Veil. It ends on 2 January at 06:00.

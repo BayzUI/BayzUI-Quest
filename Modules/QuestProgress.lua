@@ -1692,8 +1692,11 @@ local function winterVeilState()
     local cal = holidayActive({ "winter veil", "겨울맞이", "winterhauch", "voile d'hiver" })
     local now = num(call(GetServerTime)) or (type(time) == "function" and time() or nil)
     local d = now and call(date, "*t", now)
-    local inDate = type(d) == "table" and ((d.month == 12 and d.day >= 15) or (d.month == 1 and d.day <= 2))
-    local giftsOpen = type(d) == "table" and ((d.month == 12 and d.day >= 25) or (d.month == 1 and d.day <= 2))
+    -- Client holiday table: 15 December 06:00 for 18 days, so it ends 2 January 06:00 realm time.
+    local hour = type(d) == "table" and (num(d.hour) or 0) or 0
+    local inJanuary = type(d) == "table" and d.month == 1 and (d.day < 2 or (d.day == 2 and hour < 6))
+    local inDate = inJanuary or (type(d) == "table" and d.month == 12 and (d.day > 15 or (d.day == 15 and hour >= 6)))
+    local giftsOpen = inJanuary or (type(d) == "table" and d.month == 12 and d.day >= 25)
     return (cal ~= nil or inDate), giftsOpen
 end
 
